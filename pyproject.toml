@@ -4,13 +4,13 @@ build-backend = "maturin"
 
 [project]
 name = "framequery"
-version = "0.1.0"
+version = "0.1.0+clips.1"
 requires-python = ">=3.10"
 description = "Exact video query planning and indexed execution with TorchCodec"
 dependencies = ["av>=14"]
 
 [project.optional-dependencies]
-torch = ["torch", "torchcodec"]
+torch = ["torch", "torchcodec", "numpy"]
 detect = ["torch", "torchcodec", "torchvision", "numpy"]
 sql = ["pyarrow>=15", "duckdb>=1.1"]
 test = ["pytest>=8", "numpy", "pyarrow>=15", "duckdb>=1.1", "torch","torchcodec","torchvision"]

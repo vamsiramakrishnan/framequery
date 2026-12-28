@@ -2,6 +2,7 @@
 
 from ._native import Index, IndexBuilder, fingerprint, plan_batches
 from .catalog import Catalog, pipeline_fingerprint
+from .clips import ClipStore
 from .engine import Plan, Query, Session
 from .execution import BatchResult, Consumer, iter_shared, run_shared
 from .index import IndexCache, build_index
@@ -13,6 +14,7 @@ from .remote import GCSReader, RangeError
 __all__ = [
     "BatchResult",
     "Catalog",
+    "ClipStore",
     "Consumer",
     "GCSReader",
     "Index",

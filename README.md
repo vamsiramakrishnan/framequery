@@ -1,4 +1,6 @@
-# FrameQuery 0.1.0
+# FrameQuery 0.1.0 · experimental clip build
+
+[Read the real warehouse and robotics results](CLIPS.md) for exact fixed-crop retrieval, event windows, and nearest-frame search. [See every comparison](evidence/footage.md).
 
 A Rust library and Python extension for exact video queries on local files. Plan filters before running a frame-local detector, reuse results across sessions, and share decoding across models. For remote reads, the package provides a separate seekable GCS reader.
 
@@ -16,7 +18,7 @@ python -m pip install '.[test]'
 python -B -m pytest -q tests
 ```
 
-For Python applications, use `python -m pip install '.[detect,sql]'` to install the detection and SQL extras. If you have the separately supplied Linux x86-64 wheel, you can skip the source build and install it on glibc 2.34+ with `python -m pip install './framequery-0.1.0-cp310-abi3-manylinux_2_34_x86_64.whl[detect,sql]'`.
+For Python applications, use `python -m pip install '.[detect,sql]'` to install the detection and SQL extras. If you have the separately supplied Linux x86-64 wheel, you can skip the source build and install it on glibc 2.34+ with `python -m pip install './framequery-0.1.0+clips.1-cp310-abi3-manylinux_2_34_x86_64.whl[detect,sql]'`.
 
 ## A first query
 

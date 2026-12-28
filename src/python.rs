@@ -12,6 +12,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(resolve, m)?)?;
     m.add_class::<PyBuilder>()?;
     m.add_class::<PyIndex>()?;
+    m.add_class::<PyAppearance>()?;
     crate::online::register(m)?;
     Ok(())
 }
@@ -145,4 +146,41 @@ fn resolve(
         Gather(ids) => ("indexed", Some(ids)),
         Snapshot(mask) => ("snapshot", mask),
     })
+}
+
+use pyo3::pybacked::PyBackedBytes;
+#[pyclass(name = "AppearanceIndex", frozen, module = "framequery._native")]
+struct PyAppearance(crate::appearance::AppearanceIndex<PyBackedBytes>);
+
+#[pymethods]
+impl PyAppearance {
+    #[new]
+    fn new(py: Python<'_>, pixels: PyBackedBytes, stride: usize) -> PyResult<Self> {
+        Ok(Self(
+            py.detach(move || crate::appearance::AppearanceIndex::new(pixels, stride))
+                .map_err(|e| PyValueError::new_err(e.to_string()))?,
+        ))
+    }
+
+    /// Return sorted (sum of absolute RGB differences, frame ID) pairs, and verification count.
+    #[pyo3(signature=(query, k=1, radius=0, *, scan=false))]
+    fn nearest(
+        &self,
+        py: Python<'_>,
+        query: usize,
+        k: usize,
+        radius: usize,
+        scan: bool,
+    ) -> PyResult<(Vec<(u32, usize)>, usize)> {
+        let result = py
+            .detach(|| {
+                if scan {
+                    self.0.scan(query, k, radius)
+                } else {
+                    self.0.nearest(query, k, radius)
+                }
+            })
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok((result.hits, result.verified))
+    }
 }
