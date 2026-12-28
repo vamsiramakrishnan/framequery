@@ -4,15 +4,20 @@ from ._native import Index, IndexBuilder, PyramidIndex, fingerprint, plan_batche
 from .adaptive import AdaptiveReader
 from .catalog import Catalog, pipeline_fingerprint
 from .clips import ClipStore
+from .corpus import Corpus, Segment
 from .engine import Plan, Query, Session
+from .evidence_cache import EvidenceCache
 from .execution import BatchResult, Consumer, iter_shared, run_shared
 from .index import IndexCache, build_index
-from .models import SSDLite
+from .investigate import Investigator
+from .models import FasterRCNN, SSDLite
 from .multicam import CameraWindow, MultiCameraPlan
+from .promotion import HotIndexPool
 from .ranges import PacketMap
 from .reader import VideoReader
 from .remote import GCSReader, RangeError
 from .search import SearchIndex
+from .tracks import Observation, TrackIndex
 
 __all__ = [
     "AdaptiveReader",
@@ -21,11 +26,17 @@ __all__ = [
     "Catalog",
     "ClipStore",
     "Consumer",
+    "Corpus",
+    "EvidenceCache",
+    "FasterRCNN",
     "GCSReader",
+    "HotIndexPool",
     "Index",
     "IndexBuilder",
     "IndexCache",
+    "Investigator",
     "MultiCameraPlan",
+    "Observation",
     "PacketMap",
     "Plan",
     "PyramidIndex",
@@ -33,7 +44,9 @@ __all__ = [
     "RangeError",
     "SSDLite",
     "SearchIndex",
+    "Segment",
     "Session",
+    "TrackIndex",
     "VideoReader",
     "build_index",
     "fingerprint",

@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "framequery"
-version = "0.1.0+planning.2"
+version = "0.1.0+agents.1"
 requires-python = ">=3.10"
 description = "Exact video query planning and indexed execution with TorchCodec"
 dependencies = ["av>=14"]
@@ -13,7 +13,12 @@ dependencies = ["av>=14"]
 torch = ["torch", "torchcodec", "numpy"]
 detect = ["torch", "torchcodec", "torchvision", "numpy"]
 sql = ["pyarrow>=15", "duckdb>=1.1"]
-test = ["pytest>=8", "numpy", "pyarrow>=15", "duckdb>=1.1", "torch","torchcodec","torchvision"]
+gcs = ["google-auth[requests]>=2.24,<3"]
+agent = ["mcp>=1.24,<2", "torch", "torchcodec", "torchvision", "numpy", "duckdb>=1.1", "pyarrow>=15"]
+test = ["pytest>=8", "google-auth[requests]>=2.24,<3", "mcp>=1.24,<2", "numpy", "pyarrow>=15", "duckdb>=1.1", "torch", "torchcodec", "torchvision"]
+
+[project.scripts]
+framequery-mcp = "framequery.agent:main"
 
 [tool.maturin]
 features = ["python"]
