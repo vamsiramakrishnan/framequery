@@ -1,0 +1,72 @@
+# FrameQuery 0.1.0
+
+A Rust library and Python extension for exact video queries on local files. Plan filters before running a frame-local detector, reuse results across sessions, and share decoding across models. For remote reads, the package provides a separate seekable GCS reader.
+
+**Measured result.** One 240-frame query selected 16 frames. The first query took 1.086 s including index construction, against 14.023 s for batched dense inference and 1.297 s for a hand-optimized early filter. All 27 requested detection rows matched exactly. Raw decoding was at parity. See [the benchmarking protocol](BENCHMARKS.md) before interpreting the ratios.
+
+## Install
+
+From a checkout, use Rust 1.85 or newer and a Python 3.10+ virtual environment. The Rust core has no FFmpeg link dependency. The Python build uses maturin and PyO3. For the full test suite, install shared FFmpeg libraries and put `ffmpeg` and `ffprobe` on your path. The tested environment used CPython 3.12.16, FFmpeg 7.1.6 and the CPU wheels below.
+
+```bash
+cargo test --release --locked
+cargo run --release --example index
+python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.16.0 torchvision==0.29.2 torchcodec==1.0.0
+python -m pip install '.[test]'
+python -B -m pytest -q tests
+```
+
+For Python applications, use `python -m pip install '.[detect,sql]'` to install the detection and SQL extras. If you have the separately supplied Linux x86-64 wheel, you can skip the source build and install it on glibc 2.34+ with `python -m pip install './framequery-0.1.0-cp310-abi3-manylinux_2_34_x86_64.whl[detect,sql]'`.
+
+## A first query
+
+```python
+from framequery import Session, SSDLite
+
+model = SSDLite()
+session = Session(".framequery", detector=model, identity=model.identity())
+query = (
+    session.scan("test2.mp4")
+    .changed(8)
+    .detect()
+    .select("timestamp", "label", "bbox", "confidence")
+)
+print(query.explain())
+rows = query.collect()
+```
+
+Here the user specifically wants frames where the mean absolute change in 8-bit luma since the preceding frame is at least eight levels. Frame zero has no predecessor. The first eligible frame of a time window compares against its actual predecessor even when that predecessor lies outside the window. A static subject may be excluded by this definition. Omit `changed` when you need all detections. Neither a class predicate nor a region on its own introduces a motion test.
+
+Use `between(4, 12)` for seconds or `region(160, 72, 480, 288)` for a pixel rectangle. Both are half-open. Boxes are included if their centers lie inside the rectangle. When combined with a change test, the rectangle also defines the luma measurement and must align with the tile grid (20 × 18 by default) or the image edge. The detector sees the whole frame. Use `query.batches()` for TorchCodec tensors and `query.frame_indices()` for pre-inference candidates. `explain()` can build a missing index.
+
+SSDLite downloads its default weights on first construction. The adapter emits detections above a configurable confidence floor of 0.5 by default. Custom callables receive NCHW uint8 RGB tensors and return one iterable per image containing mappings with label, confidence and bbox in left, top, right, bottom order. Use deterministic, frame-local models whose predictions are invariant to batch membership. Stateful trackers or context-dependent models need different execution semantics.
+
+## Repeated analytics
+
+```python
+with session.snapshot("test2.mp4", build=True) as snapshot:
+    result = snapshot.sql(
+        "SELECT label, count(*) AS boxes FROM detections "
+        "WHERE confidence >= ? GROUP BY label ORDER BY label",
+        [0.65],
+    )
+print(result.to_pylist())
+assert query.collect() == rows
+```
+
+Building a snapshot explicitly runs one complete inference pass. Subsequent matching sessions can query it with the same identity and no detector. Identity must encode all output-affecting settings, including the exact weights and preprocessing. Pass `use_catalog=False` to `collect` to bypass a snapshot. Keep model and source immutable during a session. Snapshot storage and SQL are described in [CATALOG.md](CATALOG.md).
+
+## Rust and execution paths
+
+Use `framequery = { path = "/path/to/framequery" }` in Cargo.toml. [examples/index.rs](examples/index.rs) shows the complete native API. Supply display-order luma planes and presentation timestamps to Builder, save the resulting Index and reload with a verified source fingerprint. The core implements exact integer region sums, timestamp search, physical planning, routing for shared frame reads and a bounded online scheduler. It can operate with a decoder of your choice.
+
+- [ONLINE.md](ONLINE.md) covers the keyframe-aware VideoReader for requests that arrive individually. Prefer batched reads when all indices are known.
+- [EXECUTION.md](EXECUTION.md) covers multiple consumers, identical transform reuse and explicit CUDA/NVDEC execution with a hardware probe. CPU is the default. CUDA was unavailable on the test host.
+- [REMOTE.md](REMOTE.md) covers GCSReader and PacketMap for public Google Cloud Storage objects. The convenience map requires a local copy, a trusted generation receipt and a specific MP4 layout. The Python session takes local paths.
+- [examples/detect.py](examples/detect.py) runs a full local demonstration. [BENCHMARKS.md](BENCHMARKS.md) documents the captured data and reruns.
+
+## Limits and persistence
+
+The local indexer uses PyAV to read a single unrotated video stream with strictly increasing presentation timestamps, constant geometry and planar 8-bit luma. It supports variable presentation intervals. For these indexed operations, dimensions are limited to 16,843,009 pixels so even a full-white 8-bit difference fits a 32-bit sum. Each transition uses four bytes per cell of the padded tile grid. Choose coarser tiles for long recordings. Source fingerprints and sidecar checksums detect source changes and accidental damage. They cannot authenticate an untrusted cache. A fresh session hashes the file, and reuse within a session checks file metadata. A decoder may accept a truncated video as a shorter valid stream, so validate source completeness at ingest when needed.
+
+The session keeps a configurable number of indexes resident. Full indexes, Arrow snapshots and collected results need memory proportional to the input or number of rows. Shared batches bound decoded frames per step, not the routing tables or caller-retained results. There is no distributed cache or automatic eviction of on-disk snapshots. This is a tested prototype and has not been published to a registry.
