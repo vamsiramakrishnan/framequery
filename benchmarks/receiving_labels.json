@@ -1,0 +1,11 @@
+{
+  "source": "warehouse/supply.mp4",
+  "sha256": "c9810a61a78ba556dd958b402e912aaa0a97682b92b93d555f48029399ad458b",
+  "question": "Are at least two people visible in the sampled image?",
+  "method": "Single visual review of a fixed grid of contact sheets with larger spot checks, before detector execution. Count a visible head or substantial torso, including partial figures. Exclude isolated limbs. No identity or safety judgment.",
+  "first_frame": 90,
+  "stride": 180,
+  "sample_count": 41,
+  "positive_sample_indices": [1, 8, 9, 10, 11, 12, 13, 15, 16, 18, 21, 22, 23, 24, 25, 27, 28, 29, 30, 32, 34, 35, 39, 40],
+  "decision_rule": "At least two COCO person detections in the original frame with confidence >= 0.50."
+}

@@ -4,15 +4,9 @@ import hashlib
 from pathlib import Path
 
 
-class SSDLite:
-    """Frame-local SSDLite320 MobileNet V3 Large. Input is uint8 NCHW RGB."""
-
-    def __init__(self, *, threshold=0.5, device="cpu"):
+class _Detector:
+    def __init__(self, name, constructor, weights, threshold, device, **options):
         import torch
-        from torchvision.models.detection import (
-            SSDLite320_MobileNet_V3_Large_Weights,
-            ssdlite320_mobilenet_v3_large,
-        )
 
         from .execution import _device
 
@@ -20,11 +14,11 @@ class SSDLite:
         if not 0 <= threshold <= 1:
             raise ValueError("Invalid confidence threshold")
         self.threshold = float(threshold)
-        w = SSDLite320_MobileNet_V3_Large_Weights.DEFAULT
+        self.name = name
+        self.options = options
+        w = weights
         self.model = (
-            ssdlite320_mobilenet_v3_large(weights=w, progress=False)
-            .to(self.device)
-            .eval()
+            constructor(weights=w, progress=False, **options).to(self.device).eval()
         )
         self.labels = w.meta["categories"]
         self.weights = hashlib.sha256(
@@ -65,7 +59,7 @@ class SSDLite:
         import torchvision
 
         return {
-            "model": "ssdlite320_mobilenet_v3_large",
+            "model": self.name,
             "version": self.weights,
             "pipeline": {
                 "torch": str(torch.__version__),
@@ -77,5 +71,44 @@ class SSDLite:
                 "batch_size": batch_size,
                 "preprocess": "rgb8_div255",
                 "threads": torch.get_num_threads(),
+                **self.options,
             },
         }
+
+
+class SSDLite(_Detector):
+    """Frame-local SSDLite320 MobileNet V3 Large. Input is uint8 NCHW RGB."""
+
+    def __init__(self, *, threshold=0.5, device="cpu"):
+        from torchvision.models.detection import (
+            SSDLite320_MobileNet_V3_Large_Weights,
+            ssdlite320_mobilenet_v3_large,
+        )
+
+        super().__init__(
+            "ssdlite320_mobilenet_v3_large",
+            ssdlite320_mobilenet_v3_large,
+            SSDLite320_MobileNet_V3_Large_Weights.DEFAULT,
+            threshold,
+            device,
+        )
+
+
+class FasterRCNN(_Detector):
+    """Optional second detector for comparison at a larger image scale."""
+
+    def __init__(self, *, threshold=0.5, device="cpu"):
+        from torchvision.models.detection import (
+            FasterRCNN_ResNet50_FPN_V2_Weights,
+            fasterrcnn_resnet50_fpn_v2,
+        )
+
+        super().__init__(
+            "fasterrcnn_resnet50_fpn_v2",
+            fasterrcnn_resnet50_fpn_v2,
+            FasterRCNN_ResNet50_FPN_V2_Weights.DEFAULT,
+            threshold,
+            device,
+            min_size=480,
+            max_size=864,
+        )
