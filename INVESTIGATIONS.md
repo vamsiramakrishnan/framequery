@@ -1,0 +1,116 @@
+# Video investigations with FrameQuery
+
+[Results and raw measurements](evidence/investigations.md) · [Catalog](CORPUS.md) · [Tracks](TRACKS.md) · [Promotion](PROMOTION.md) · [Remote reads](REMOTE.md)
+
+Start with a question whose scope and evidence can be checked. For example, a robot engineer can request every gripper transition in an episode, compare both wrist cameras with the overhead view, and retrieve a full-resolution image at a disputed timestamp. A person reviewing the result can retrieve that source generation and check the RGB hash.
+
+## Run locally
+
+Use the [install instructions](README.md#install) with `.[agent]` and the pinned [footage](benchmarks/footage.json). Publish each immutable recording once. This example expects a fresh catalog and uses the receiving video clock relative to the first frame.
+
+```python
+from contextlib import closing
+from pathlib import Path
+from framequery import Corpus, EvidenceCache, Investigator, Segment, fingerprint
+
+path = Path("footage/warehouse/supply.mp4").resolve()
+catalog = Corpus("dock-catalog")
+catalog.publish([Segment(
+    "receiving-1", str(path), bytes(fingerprint(path)).hex(),
+    "warehouse", "dock", 0, 247_780_867, path.stat().st_size,
+)])
+with closing(EvidenceCache("dock.sqlite")) as cache, Investigator(
+    catalog, site="warehouse", cameras=["dock"], cache=cache
+) as agent:
+    views = agent.at_times([3_003_000], images=True)
+    photo = views[0]["dock"][0]
+    frame = agent.inspect(0, 4_000_000, {"receiving-1": [90]})["receiving-1"][0]
+    assert photo["rgb_sha256"] == frame["rgb_sha256"]
+```
+
+To use the same catalog in a local MCP client, launch this command as a stdio subprocess. Repeat `--camera` to extend the allowlist.
+
+```bash
+framequery-mcp dock-catalog --site warehouse --camera dock --cache dock.sqlite
+```
+
+| Python | MCP | Contract |
+|---|---|---|
+| `segments` | `recordings` | Discover overlapping source IDs, cameras, intervals and versions. Paths stay on the server. |
+| `events` | `events` | With `--events facts.parquet`, select one exact event kind in an interval and join to scoped source versions. |
+| `at_times` | `views_at` | Request global microsecond times. Return all covering recordings per camera. An empty list marks a gap. |
+| `inspect` | `evidence` | Request zero-based display indices. Keep duplicates. Request pictures with `images=True` or detections with `detect=True` and a configured detector. |
+| `nearest` | `nearest_frames` | With `--index-dir root`, rank exact RGB differences for a promoted recording. The requested interval must include the whole recording. |
+| `search_tracks`, `related_views` | `search_tracks`, `related_views` | With `--tracks database model_id`, rank a supplied vector or find tentative links. Verify candidates against the original frames. |
+
+All intervals are half-open. The publisher maps each stream's first PTS to its global start. Clock correction, gaps within a recording and sensor calibration require validation at ingest. A time request cites the actual PTS and requested time. It leaves the display index unset. Each RGB digest covers contiguous interleaved 8-bit RGB in row order at the reported resolution. Images are lossless PNG bytes in base64. `--detect` loads SSDLite and may fetch its weights. Only reuse predictions from a deterministic frame-local model whose identity covers all output-affecting settings.
+
+A trusted publisher can write any event type to a Parquet file with string columns `source_id`, `generation` and `kind` plus int64 `time_us`. Anchor a shared event to one permitted recording. After resolving its time, request other cameras with `views_at`. See the [working example](benchmarks/event_replay.py) for deriving and publishing events from raw state vectors. Supplying an event log is optional.
+
+### Deployment boundaries
+
+- Keep catalogs, tracks, caches, credentials and index roots under operator control. Use distinct roots and processes for distinct authorization scopes. Treat recordings as immutable, give each version a unique source ID and authorize the caller before starting a server. Recheck access or retire cached results when revoking permissions. A cached remote receipt can be served without contacting storage.
+- The operator selects a site and cameras. The agent can read any time in that scope. No client-provided storage URI, SQL or credential is accepted. One request permits 256 overlapping sources and 512 frame positions by default, with at most eight images. Excess results raise an error. These limits do not bound total calls, memory per image, or the work of an individual nearest-neighbor search.
+- The SDK checks a local source digest on decoder open and file identity on reuse. Private `gs://` entries need a pinned generation and `--adc` or an SDK credential. The [private transport replay](REMOTE.md#private-objects) used a fake authenticated transport and real MP4 bytes. Both originals required full reads. Live IAM and private network performance remain untested.
+- `EvidenceCache` admits on the second observation by default. Cache entry identity includes source and version, local file metadata, time or index addressing, decoder configuration, requested output and detector fingerprint. The default 256 MiB limit applies to payloads. Use one handle per process. `HotIndexPool` has a separate budget. Enabling it charges the triggering request for a synchronous local index build, by default on the third successful inspection of a recording. The benchmark leaves this optional feature off.
+- The [scale run](CORPUS.md#synthetic-catalog-benchmark) measured 6,666,667 synthetic references representing 1 PB, with two local workers and shared paths. There was no petabyte media scan, managed distributed scheduler or remote cluster. [Track search](TRACKS.md) scans filtered observations and ranks cosine scores exactly. A high score alone cannot establish that two views show the same physical object.
+
+## What the trials measured
+
+**No 100× result.** The [primary comparison](benchmarks/investigations.py) paired three fresh sessions per backend and workload, alternating order. Each session performed three complete investigations. For each of the 36 executions a client discovered sources, requested evidence, made a decision and retrieved full-resolution images through the official in-process MCP transport. The primary policy was deterministic. The local model experiment below adds a routing decision.
+
+Both backends used CPU TorchCodec in exact mode, two FFmpeg threads per decoder, one Torch thread and sorted unique batches of up to eight. The hand-written control kept persistent decoders, decoded tensors, detections and PNGs in memory without eviction. FrameQuery used its Rust batch planner, a fresh Parquet catalog, bounded readers and SQLite receipts admitted on first use. It decoded one additional warehouse frame or six additional robot frames for the initial image follow-up. The resident control reused its pixels and was faster on warm calls.
+
+Timing starts at input verification and includes model construction, catalog or control preparation, telemetry processing, MCP session initialization and discovery, decoding, inference, frame hashing, serialization, decisions and photo delivery. Weights were on disk. Framework imports, a synthetic detector warmup in the primary test, downloads, teardown, gold scoring and hashing the complete report are outside the timers. Cold means fresh application state with a potentially warm OS cache. Ratios divide summed control wall times by summed FrameQuery wall times. Small differences on this shared CPU are weak evidence of performance differences.
+
+| Workload | Scoring unit | Limits |
+|---|---|---|
+| [DVIDS receiving](benchmarks/receiving_labels.json) | At least two people in each of 41 fixed samples. A single visual pass labeled 24 positives before running the detector. Both paths use COCO person confidence ≥0.5. | SSDLite found 13/24 positives and made zero false positive calls. One reviewer, sparse coverage and a single video limit generalization. The follow-up returns the sample with the strongest second detection. |
+| [Mobile ALOHA cabinet](benchmarks/gripper.py) | Changes to the predicate that both state channels 6 and 13 exceed 0.5. A scalar state machine is checked against a separate NumPy implementation. Eight frames per transition across three cameras give 384 rows and six follow-up pictures. | 16/16 events. This measures telemetry alignment and evidence retrieval. It cannot establish grasp success, slippage or failure recall from pixels. |
+| [Event lookup](benchmarks/event_replay.py) | Six overlapping questions about rising and falling edges per episode and across both episodes. Each request looks up events, retrieves views 10 ms into the frame and asks for three pictures. | Two starts per backend in reverse orders. The control uses precomputed in-memory facts and verified 50 Hz arithmetic. FrameQuery writes and queries Parquet and uses presentation intervals. Both return identical views. |
+
+**Second detector.** After observing low SSDLite recall, we repeated the receiving investigation with Faster R-CNN ResNet-50 FPN V2, a 480-pixel short-side target and an 864-pixel long-side cap. The labels and threshold stayed fixed. Both implementations found 23/24 positives with four false positives (23/27 precision), compared with SSDLite's 13/24 and zero false positives. The single pair took 303.31 s for the control and 246.03 s for FrameQuery, including setup and two repeats. Both evaluated the same 41 samples. Control ran first on a shared host. The timing difference is exploratory and the labels come from the same video used to motivate this follow-up.
+
+**Local language model.** [Qwen2.5-0.5B-Instruct](benchmarks/routed.py) chose between two fixed investigation routines. The first two prompts ran whichever routine the model selected. Another six tested routing only. The model preferred A, so the runner scores both option orders and compares the two A-minus-B margins. Accuracy went from 4/8 to 5/8. Both executed prompts routed correctly. There was no label override, free-form planning, visual reasoning by Qwen or final prose generation. The timed runs include checking and loading the local weights once for both executed prompts per backend, in both backend orders. The first backend in each process paid more startup overhead.
+
+**What limits speed.** The control already skips irrelevant frames and caches the expensive work. The Qwen control spent 16.88 of 30.95 seconds loading the model and choosing the routines. Even eliminating all remaining work would cap the speedup at 1.83× with those costs unchanged. A long-lived model changes this bound. On a large archive the useful question is how many cold bytes and model calls can be avoided for a new investigation. A deployment test should measure those counts, p95 time to verified evidence and label recall under a fixed memory budget with representative traces.
+
+## Reproduce
+
+Check the archived measurements with Python 3.10+ and the standard library. The verifier checks completeness, event IDs, decisions, counters, timings and agreement of stored digests. Replaying from media is required to recompute those digests.
+
+```bash
+python benchmarks/verify_investigations.py | diff -u evidence/investigations.md -
+```
+
+For a fresh run use the [tested CPU stack](README.md#install), Python 3.12, MCP 1.30.0, PyArrow 27.0.0 and DuckDB 2.0.1. The benchmarks used an Intel Xeon Platinum 8573C host. Substitute available CPU IDs. The first two commands download the pinned public videos and telemetry, including the extra wrist views. Torchvision may download pretrained weights on first use.
+
+```bash
+python benchmarks/fetch_footage.py footage
+python benchmarks/multicam.py footage --fetch-wrists
+mkdir -p run
+cp evidence/gripper.jsonl run/
+taskset -c 0,1 python benchmarks/investigations.py footage --case receiving > run/dock.jsonl &
+dock=$!
+taskset -c 2,3 python benchmarks/investigations.py footage --case robotics > run/robot.jsonl &
+robot=$!
+wait "$dock"
+wait "$robot"
+cat run/dock.jsonl run/robot.jsonl > run/investigations.jsonl
+taskset -c 3,4 python benchmarks/event_replay.py footage > run/event_replay.jsonl
+taskset -c 0,1 python benchmarks/investigations.py footage --case receiving --trials 1 --rcnn > run/receiving_rcnn.jsonl
+```
+
+For the optional local router use an isolated environment with the same packages plus `transformers==4.53.3`. Download only the named files from the pinned [model](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/7ae557604adf67be50417f59c2c2f167def9a775). The runner checks the safetensors hash and loads locally with remote code disabled.
+
+```bash
+python - <<'PY'
+from huggingface_hub import snapshot_download
+snapshot_download("Qwen/Qwen2.5-0.5B-Instruct",
+    revision="7ae557604adf67be50417f59c2c2f167def9a775",
+    allow_patterns=["*.json", "merges.txt", "model.safetensors"], local_dir="router")
+PY
+taskset -c 6,7 python benchmarks/routed.py footage router > run/routed.jsonl
+taskset -c 6,7 python benchmarks/routed.py footage router --reverse > run/routed_reverse.jsonl
+python benchmarks/verify_investigations.py run
+```

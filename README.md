@@ -1,8 +1,10 @@
-# FrameQuery 0.1.0 · experimental planning build
+# FrameQuery 0.1.0 · experimental investigation build
+
+FrameQuery plans exact video reads in Rust and runs them through TorchCodec. An [investigation](INVESTIGATIONS.md) can start from a telemetry event, open synchronized camera views, then request full-resolution evidence with source versions, timestamps and RGB hashes. Use the Python SDK or the local MCP server.
+
+**How fast is a complete investigation?** In [matched real-footage trials](evidence/investigations.md), deterministic MCP workflows took 22.41 s against 23.84 s for a hand-cached TorchCodec pipeline. Adding a constrained local language model to select the workflow gave 1.002× across both run orders. Both paths returned identical evidence. SSDLite found 13 of 24 positive warehouse samples. Telemetry located all 16 robot transitions. The cached control was faster on warm repeats.
 
 [Warehouse and robotics benchmarks](PLANNING.md) cover exact [nearest-frame search](evidence/planning.md), [bounded online reads](ADAPTIVE.md) and [synchronized camera replay](MULTICAM.md). See the [earlier clip study](CLIPS.md) for fixed-crop retrieval and model inference.
-
-A Rust library and Python extension for exact video queries on local files. Plan filters before running a frame-local detector, reuse results across sessions, and share decoding across models. For remote reads, the package provides a separate seekable GCS reader.
 
 **Cached search.** Across 13,784 queries on seven videos, the Rust pyramid took 4.019 s including construction. A native scan of the same TorchCodec RGB cache took 201.089 s and the previous index took 25.168 s. Charging all three for preparing RGB reduced the gains to 6.01× and 1.54×. All frame rankings and distances matched. [See the full results and limits](PLANNING.md).
 
@@ -23,6 +25,8 @@ python -B -m pytest -q tests
 ```
 
 For Python applications, use `python -m pip install '.[torch]'` for video reading or `python -m pip install '.[detect,sql]'` to include detection and SQL. Build the local wheel with `maturin build --release --locked`.
+
+Use `python -m pip install '.[agent]'` for the SDK and `framequery-mcp`. Add the `gcs` extra for private buckets.
 
 ## A first query
 
@@ -68,7 +72,8 @@ Use `framequery = { path = "/path/to/framequery" }` in Cargo.toml. [examples/ind
 
 - [ONLINE.md](ONLINE.md) covers the keyframe-aware VideoReader for requests that arrive individually. Prefer batched reads when all indices are known.
 - [EXECUTION.md](EXECUTION.md) covers multiple consumers, identical transform reuse and explicit CUDA/NVDEC execution with a hardware probe. CPU is the default. CUDA was unavailable on the test host.
-- [REMOTE.md](REMOTE.md) covers GCSReader and PacketMap for public Google Cloud Storage objects. The convenience map requires a local copy, a trusted generation receipt and a specific MP4 layout. The Python session takes local paths.
+- [CORPUS.md](CORPUS.md) covers sharded metadata, parallel queries and the synthetic petabyte reference test. [TRACKS.md](TRACKS.md) covers candidate retrieval and cross-camera ambiguity. [PROMOTION.md](PROMOTION.md) explains the disk budget for frequently queried recordings.
+- [REMOTE.md](REMOTE.md) covers GCSReader and PacketMap for public and private Google Cloud Storage objects. The convenience map requires a local copy, a trusted generation receipt and a specific MP4 layout. Session takes local paths. Investigator also accepts cataloged GCS objects.
 - [examples/detect.py](examples/detect.py) runs a full local demonstration. [BENCHMARKS.md](BENCHMARKS.md) documents the captured data and reruns.
 
 ## Limits and persistence
