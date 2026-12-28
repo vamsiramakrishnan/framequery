@@ -1,3 +1,4 @@
+use crate::{Index, Query};
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 
@@ -37,36 +38,6 @@ pub fn plan_batches(requests: &[Vec<usize>], batch_size: usize) -> io::Result<Ve
     }
     Ok(batches)
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn roundtrip() {
-        for budget in 1..20 {
-            let req = vec![vec![23, 2, 0, 5, 23, 2], vec![], vec![4, 23, 2, 1, 0, 23]];
-            let mut out = req.clone();
-            for row in &mut out {
-                row.fill(usize::MAX);
-            }
-            let mut decoded = Vec::new();
-            for (ids, dispatch) in plan_batches(&req, budget).unwrap() {
-                assert!(ids.len() <= budget);
-                for (consumer, targets) in dispatch.iter().enumerate() {
-                    for &(pos, j) in targets {
-                        out[consumer][pos] = ids[j];
-                    }
-                }
-                decoded.extend(ids);
-            }
-            assert_eq!(req, out);
-            assert_eq!(decoded, vec![0, 1, 2, 4, 5, 23]);
-        }
-        assert!(plan_batches(&[], 0).is_err());
-        assert!(plan_batches(&[vec![]], 4).unwrap().is_empty());
-    }
-}
-
-use crate::{Index, Query};
 
 /// Physical plans preserve exact semantics. A snapshot is valid only when the
 /// caller has verified both the source digest and the detector pipeline identity.
@@ -118,4 +89,33 @@ pub fn plan_query(
     } else {
         PhysicalPlan::Gather(ids)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn roundtrip() {
+        for budget in 1..20 {
+            let req = vec![vec![23, 2, 0, 5, 23, 2], vec![], vec![4, 23, 2, 1, 0, 23]];
+            let mut out = req.clone();
+            for row in &mut out {
+                row.fill(usize::MAX);
+            }
+            let mut decoded = Vec::new();
+            for (ids, dispatch) in plan_batches(&req, budget).unwrap() {
+                assert!(ids.len() <= budget);
+                for (consumer, targets) in dispatch.iter().enumerate() {
+                    for &(pos, j) in targets {
+                        out[consumer][pos] = ids[j];
+                    }
+                }
+                decoded.extend(ids);
+            }
+            assert_eq!(req, out);
+            assert_eq!(decoded, vec![0, 1, 2, 4, 5, 23]);
+        }
+        assert!(plan_batches(&[], 0).is_err());
+        assert!(plan_batches(&[vec![]], 4).unwrap().is_empty());
+    }
 }
