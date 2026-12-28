@@ -1,0 +1,148 @@
+use crate::Batch;
+use pyo3::prelude::*;
+
+#[pyfunction(name = "plan_batches")]
+fn plan(py: Python<'_>, requests: Vec<Vec<usize>>, batch_size: usize) -> PyResult<Vec<Batch>> {
+    Ok(py.detach(move || crate::plan_batches(&requests, batch_size))?)
+}
+#[pymodule]
+fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(plan, m)?)?;
+    m.add_function(wrap_pyfunction!(fingerprint, m)?)?;
+    m.add_function(wrap_pyfunction!(resolve, m)?)?;
+    m.add_class::<PyBuilder>()?;
+    m.add_class::<PyIndex>()?;
+    crate::online::register(m)?;
+    Ok(())
+}
+use crate::{Builder, Change, Fingerprint, Index, Query, Rect};
+use pyo3::exceptions::PyValueError;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+fn digest(bytes: &[u8]) -> PyResult<Fingerprint> {
+    bytes
+        .try_into()
+        .map_err(|_| PyValueError::new_err("expected 32 bytes of SHA-256"))
+}
+#[pyfunction]
+fn fingerprint(py: Python<'_>, path: PathBuf) -> PyResult<Vec<u8>> {
+    Ok(py.detach(move || crate::fingerprint(path))?.to_vec())
+}
+#[pyclass(name = "IndexBuilder", module = "framequery._native")]
+struct PyBuilder {
+    inner: Option<Builder>,
+}
+#[pymethods]
+impl PyBuilder {
+    #[new]
+    fn new(source: &[u8], size: (u32, u32), tile: (u32, u32)) -> PyResult<Self> {
+        Ok(Self {
+            inner: Some(Builder::new(
+                digest(source)?,
+                size.0,
+                size.1,
+                tile.0,
+                tile.1,
+            )?),
+        })
+    }
+    fn push(
+        &mut self,
+        py: Python<'_>,
+        pts: f64,
+        key: bool,
+        luma: &[u8],
+        stride: usize,
+    ) -> PyResult<()> {
+        let b = self
+            .inner
+            .as_mut()
+            .ok_or_else(|| PyValueError::new_err("builder finished"))?;
+        Ok(py.detach(move || b.push(pts, key, luma, stride))?)
+    }
+    fn finish(&mut self) -> PyResult<PyIndex> {
+        let b = self
+            .inner
+            .take()
+            .ok_or_else(|| PyValueError::new_err("builder finished"))?;
+        Ok(PyIndex(Arc::new(b.finish()?)))
+    }
+}
+#[pyclass(name = "Index", frozen, module = "framequery._native")]
+struct PyIndex(Arc<Index>);
+#[pymethods]
+impl PyIndex {
+    #[staticmethod]
+    fn load(py: Python<'_>, path: PathBuf, source: &[u8]) -> PyResult<Self> {
+        let sha = digest(source)?;
+        Ok(Self(Arc::new(py.detach(move || Index::load(path, sha))?)))
+    }
+    fn save(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
+        Ok(py.detach(move || self.0.save(path))?)
+    }
+    #[getter]
+    fn size(&self) -> (u32, u32) {
+        self.0.size()
+    }
+    #[getter]
+    fn tile(&self) -> (u32, u32) {
+        self.0.tile()
+    }
+    #[getter]
+    fn timestamps(&self) -> Vec<f64> {
+        self.0.timestamps().to_vec()
+    }
+    #[getter]
+    fn keyframes(&self) -> Vec<usize> {
+        self.0.keyframes().collect()
+    }
+    fn __len__(&self) -> usize {
+        self.0.timestamps().len()
+    }
+    #[pyo3(signature=(time=None, region=None, change=None))]
+    fn select(
+        &self,
+        py: Python<'_>,
+        time: Option<(f64, f64)>,
+        region: Option<Rect>,
+        change: Option<(u32, u32)>,
+    ) -> PyResult<Vec<usize>> {
+        let q = Query {
+            time,
+            region,
+            change: change.map(|(n, d)| Change::new(n, d)).transpose()?,
+        };
+        py.detach(move || self.0.select(&q))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature=(has_snapshot, index=None, time=None, region=None, change=None))]
+fn resolve(
+    py: Python<'_>,
+    has_snapshot: bool,
+    index: Option<PyRef<'_, PyIndex>>,
+    time: Option<(f64, f64)>,
+    region: Option<Rect>,
+    change: Option<(u32, u32)>,
+) -> PyResult<(&'static str, Option<Vec<usize>>)> {
+    use crate::PhysicalPlan::*;
+    let index = index.map(|i| Arc::clone(&i.0));
+    let q = Query {
+        time,
+        region,
+        change: change.map(|(n, d)| Change::new(n, d)).transpose()?,
+    };
+    let plan = py
+        .detach(move || crate::plan_query(&q, index.as_deref(), has_snapshot))
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(match plan {
+        Scan => ("scan", None),
+        NeedIndex => ("need_index", None),
+        Empty => ("empty", Some(Vec::new())),
+        Gather(ids) => ("indexed", Some(ids)),
+        Snapshot(mask) => ("snapshot", mask),
+    })
+}

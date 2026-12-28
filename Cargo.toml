@@ -1,0 +1,21 @@
+[package]
+name = "framequery"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Plan exact, batched frame reads over a persistent video change index"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+python = ["dep:pyo3", "pyo3/extension-module"]
+
+[dependencies]
+pyo3 = { version = "0.26", optional = true, features = ["abi3-py310"] }
+sha2 = "0.10"
+tempfile = "3"
+
+[profile.release]
+lto = "thin"

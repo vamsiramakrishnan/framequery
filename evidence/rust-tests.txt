@@ -1,0 +1,14 @@
+running 3 tests
+test online::tests::reverse_prefetch_and_bounds ... ok
+test planner::tests::roundtrip ... ok
+test online::tests::checked_routes ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+running 5 tests
+test exact_rational_bound_and_time ... ok
+test physical_paths ... ok
+test rejects_invalid_streams ... ok
+test snapshot_restart_integrity ... ok
+test generated_rectangle_equivalence ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

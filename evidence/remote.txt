@@ -1,0 +1,7 @@
+ranges    clustered  6 GETs 12,582,912 bytes (5.16x full/range), 23.657s vs 6.080s full
+ranges    uniform   31 GETs 64,979,698 bytes (1.00x full/range), 118.054s vs 8.206s full
+prefetch  clustered  5 GETs 4,718,592 bytes (13.77x full/range), 8.485s vs 5.135s full
+prefetch  uniform   25 GETs 24,379,392 bytes (2.67x full/range), 28.518s vs 6.557s full
+initial   clustered  4 GETs 4,718,592 bytes (13.77x full/range), 3.746s vs 5.623s full
+initial   uniform   24 GETs 24,379,392 bytes (2.67x full/range), 23.385s vs 7.459s full
+144 frame positions checked across six recorded comparisons.

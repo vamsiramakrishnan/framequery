@@ -1,0 +1,28 @@
+All-frame reference: 720 frames, 250 predictions, 47.128 seconds
+All three indexes: 0.8155 seconds to build, 0.0042 seconds to reopen
+Change  Trials  Frames  Boxes  Fresh manual   Warm index  vs dense   vs manual
+ 0.25     1    493     233      34.0333s     30.7806s     1.53x     1.11x
+ 1.00     3    252     196      18.5129s     18.1412s     2.60x     1.02x
+ 2.00     1    148     103       9.7519s      8.5909s     5.49x     1.14x
+ 4.00     1     75      69       5.7250s      4.1392s    11.39x     1.38x
+ 8.00     3     16      27       2.1540s      1.1232s    41.96x     1.92x
+16.00     1      0       0       0.6623s      0.0006s  empty, excluded
+Follow-up, with equivalent precomputed masks
+Change 4: first 4.8648s / hot 3.7943s / manual hot 3.6853s, hot speedup vs indexed manual 0.97x
+Change 8: first 1.4421s / hot 0.7214s / manual hot 0.8156s, hot speedup vs indexed manual 1.13x
+Isolated paired follow-up, test2 only, change >= 8
+dense          14.0229s (range 13.8045-14.3329)
+manual_first   1.2975s (range 1.1158-1.4070)
+cold           1.0863s (range 0.8673-1.1069)
+manual_warm    1.1843s (range 0.7034-1.2053)
+warm           0.8271s (range 0.7194-0.8587)
+raw_tc         0.0559s (range 0.0549-0.0712)
+raw_fq         0.0561s (range 0.0552-0.2448)
+dense / cold = 12.91x
+manual_first / cold = 1.19x
+dense / warm = 16.95x
+manual_warm / warm = 1.43x
+raw_tc / raw_fq = 1.00x
+16 queries: independent 261.527s, fused 16.101s, persisted 15.432s incl build 15.341s
+Speedup over independent 16.95x, over fused 1.04x
+All recorded outputs and selected frame IDs verified against saved controls.

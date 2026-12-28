@@ -1,0 +1,14 @@
+target/
+dist/
+*.so
+*.pyd
+*.egg-info/
+.venv/
+.framequery/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.whl
+*.fqi
+*.arrow
+.maturin/

@@ -1,0 +1,6 @@
+Trace     one_ms  online_ms offline_ms  median paired speedup  cache hits per clip
+advance    479.4     155.3      110.6                  3.08x            0/20
+rewind     556.7     336.8       97.9                  1.65x           12/20
+mixed      510.2     210.4      102.2                  2.49x            8/24
+random     454.4     513.0      150.4                  1.01x            0/20
+Median index construction, milliseconds 318.0

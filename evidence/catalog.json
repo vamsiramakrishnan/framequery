@@ -1,0 +1,112 @@
+{
+  "keys": [
+    {
+      "source_sha256": "8d4fbbfd35f87e8d00fcc9ee31e406a6ffa0364fe214ba8a36a48ccb6a85e297",
+      "pipeline_sha256": "e11df63c961ac041bdd311f55a5b7072c2779aa779dfa3ca1bc21e96f958bab8"
+    },
+    {
+      "source_sha256": "26030565dfc44e0af94312740cbeb4bf39211b2f39e4a1f0518e9a45a5b23110",
+      "pipeline_sha256": "e11df63c961ac041bdd311f55a5b7072c2779aa779dfa3ca1bc21e96f958bab8"
+    },
+    {
+      "source_sha256": "982778fc54758177ee57063a20ca9ce3960e67c6a31597a3f5407f18b5da6afa",
+      "pipeline_sha256": "e11df63c961ac041bdd311f55a5b7072c2779aa779dfa3ca1bc21e96f958bab8"
+    }
+  ],
+  "platform": "Linux",
+  "python": "3.12.16",
+  "pyarrow": "27.0.0",
+  "duckdb": "2.0.1",
+  "rows": [
+    107,
+    106,
+    37
+  ],
+  "ipc_bytes": 22102,
+  "queries": 96,
+  "nonempty": 54,
+  "matching_rows": 1236,
+  "raw_ms": [
+    {
+      "publish_ms": 5.523378999999999,
+      "open_ms": 2.0638739999999998,
+      "memory_table_build_ms": 0.256745,
+      "arrow_memory_ms": 16.788452,
+      "snapshot_arrow_ms": 18.367162,
+      "snapshot_sql_ms": 1191.9257519999999,
+      "python_list_ms": 1.383727
+    },
+    {
+      "publish_ms": 6.686444,
+      "open_ms": 2.136065,
+      "memory_table_build_ms": 0.220931,
+      "snapshot_arrow_ms": 19.569475999999998,
+      "snapshot_sql_ms": 255.77060699999998,
+      "python_list_ms": 0.88632,
+      "arrow_memory_ms": 16.934261
+    },
+    {
+      "publish_ms": 5.799303,
+      "open_ms": 2.046521,
+      "memory_table_build_ms": 0.370346,
+      "snapshot_sql_ms": 247.86173,
+      "python_list_ms": 0.87301,
+      "arrow_memory_ms": 18.622054,
+      "snapshot_arrow_ms": 17.501984
+    },
+    {
+      "publish_ms": 5.697039,
+      "open_ms": 2.091929,
+      "memory_table_build_ms": 0.34323499999999996,
+      "python_list_ms": 0.886288,
+      "arrow_memory_ms": 17.210893,
+      "snapshot_arrow_ms": 18.215349,
+      "snapshot_sql_ms": 1161.781193
+    },
+    {
+      "publish_ms": 6.1595759999999995,
+      "open_ms": 2.0604389999999997,
+      "memory_table_build_ms": 0.217075,
+      "arrow_memory_ms": 17.239228,
+      "snapshot_arrow_ms": 16.348461999999998,
+      "snapshot_sql_ms": 251.811465,
+      "python_list_ms": 0.9913869999999999
+    },
+    {
+      "publish_ms": 5.667387,
+      "open_ms": 2.195331,
+      "memory_table_build_ms": 0.258748,
+      "snapshot_arrow_ms": 16.741682,
+      "snapshot_sql_ms": 264.788608,
+      "python_list_ms": 0.953499,
+      "arrow_memory_ms": 19.28167
+    },
+    {
+      "publish_ms": 5.800107,
+      "open_ms": 2.048902,
+      "memory_table_build_ms": 0.21725599999999998,
+      "snapshot_sql_ms": 485.55395799999997,
+      "python_list_ms": 1.4435339999999999,
+      "arrow_memory_ms": 49.376062999999995,
+      "snapshot_arrow_ms": 60.537588
+    }
+  ],
+  "warmup_ms": {
+    "publish_ms": 5.8709,
+    "open_ms": 1.923824,
+    "memory_table_build_ms": 0.24773199999999998,
+    "python_list_ms": 0.844065,
+    "arrow_memory_ms": 17.471809999999998,
+    "snapshot_arrow_ms": 16.880383,
+    "snapshot_sql_ms": 245.418728
+  },
+  "median_ms": {
+    "publish_ms": 5.799303,
+    "open_ms": 2.0638739999999998,
+    "memory_table_build_ms": 0.256745,
+    "arrow_memory_ms": 17.239228,
+    "snapshot_arrow_ms": 18.215349,
+    "snapshot_sql_ms": 264.788608,
+    "python_list_ms": 0.953499
+  }
+}

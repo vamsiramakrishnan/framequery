@@ -1,0 +1,12 @@
+{
+  "torch": "2.16.0+cpu",
+  "torchcodec": "1.0.0+cpu",
+  "torch_cuda_build": null,
+  "cuda_available": false,
+  "devices": 0,
+  "requested": "cuda:0",
+  "nvdec_verified": false,
+  "source_sha256": "8d4fbbfd35f87e8d00fcc9ee31e406a6ffa0364fe214ba8a36a48ccb6a85e297",
+  "status": "unavailable",
+  "reason": "CUDA requested but unavailable. CPU fallback is disabled."
+}

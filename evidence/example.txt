@@ -1,0 +1,3 @@
+Physical plan Plan(strategy='indexed', frames=240, eligible=16, index='built', batches=2)
+[{'label': 'airplane', 'boxes': 2}, {'label': 'bottle', 'boxes': 1}, {'label': 'car', 'boxes': 6}, {'label': 'cat', 'boxes': 33}, {'label': 'cell phone', 'boxes': 53}, {'label': 'chair', 'boxes': 1}, {'label': 'dining table', 'boxes': 1}, {'label': 'sink', 'boxes': 2}, {'label': 'suitcase', 'boxes': 5}, {'label': 'toilet', 'boxes': 2}]
+27 matching predictions with a mean luma change of at least eight
