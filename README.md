@@ -1,10 +1,12 @@
-# FrameQuery 0.1.0 · experimental clip build
+# FrameQuery 0.1.0 · experimental planning build
 
-[Read the real warehouse and robotics results](CLIPS.md) for exact fixed-crop retrieval, event windows, and nearest-frame search. [See every comparison](evidence/footage.md).
+[Warehouse and robotics benchmarks](PLANNING.md) cover exact [nearest-frame search](evidence/planning.md), [bounded online reads](ADAPTIVE.md) and [synchronized camera replay](MULTICAM.md). See the [earlier clip study](CLIPS.md) for fixed-crop retrieval and model inference.
 
 A Rust library and Python extension for exact video queries on local files. Plan filters before running a frame-local detector, reuse results across sessions, and share decoding across models. For remote reads, the package provides a separate seekable GCS reader.
 
-**Measured result.** One 240-frame query selected 16 frames. The first query took 1.086 s including index construction, against 14.023 s for batched dense inference and 1.297 s for a hand-optimized early filter. All 27 requested detection rows matched exactly. Raw decoding was at parity. See [the benchmarking protocol](BENCHMARKS.md) before interpreting the ratios.
+**Cached search.** Across 13,784 queries on seven videos, the Rust pyramid took 4.019 s including construction. A native scan of the same TorchCodec RGB cache took 201.089 s and the previous index took 25.168 s. Charging all three for preparing RGB reduced the gains to 6.01× and 1.54×. All frame rankings and distances matched. [See the full results and limits](PLANNING.md).
+
+**Detector planning.** One 240-frame query selected 16 frames. The first query took 1.086 s including index construction, against 14.023 s for batched dense inference and 1.297 s for a hand-optimized early filter. All 27 requested detection rows matched exactly. Raw decoding was at parity. See [the benchmarking protocol](BENCHMARKS.md) before interpreting the ratios.
 
 ## Install
 
@@ -18,7 +20,7 @@ python -m pip install '.[test]'
 python -B -m pytest -q tests
 ```
 
-For Python applications, use `python -m pip install '.[detect,sql]'` to install the detection and SQL extras. If you have the separately supplied Linux x86-64 wheel, you can skip the source build and install it on glibc 2.34+ with `python -m pip install './framequery-0.1.0+clips.1-cp310-abi3-manylinux_2_34_x86_64.whl[detect,sql]'`.
+For Python applications, use `python -m pip install '.[torch]'` for video reading or `python -m pip install '.[detect,sql]'` to include detection and SQL. Build the local wheel with `maturin build --release --locked`.
 
 ## A first query
 

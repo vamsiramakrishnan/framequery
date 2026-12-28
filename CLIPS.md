@@ -1,5 +1,7 @@
 # Exact clip retrieval and visual search
 
+This study describes the original pivot index. The [follow-up](PLANNING.md) retests it with a faster native scan and a spatial and temporal index on the same RGB data.
+
 **Decision.** Keep compressed video for one-off jobs. Materialize a fixed field of view when callers repeatedly request short, unpredictable windows and you can afford the storage. If a pipeline already caches the same pixels, the new opportunity is exact search over the cache. The results below give no basis for promising a general 100× acceleration.
 
 ## What changed
