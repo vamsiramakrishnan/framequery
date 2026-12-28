@@ -6,6 +6,8 @@ A Rust library and Python extension for exact video queries on local files. Plan
 
 **Cached search.** Across 13,784 queries on seven videos, the Rust pyramid took 4.019 s including construction. A native scan of the same TorchCodec RGB cache took 201.089 s and the previous index took 25.168 s. Charging all three for preparing RGB reduced the gains to 6.01× and 1.54×. All frame rankings and distances matched. [See the full results and limits](PLANNING.md).
 
+**Storage-constrained search.** [SearchIndex](SELECTIVE.md) builds bounds in the ingestion pass and decodes only unresolved comparisons. Its files took 19.18 MB for 1.735 GB of crop RGB. The [13,952-query replay](evidence/selective.md) matched every ranking. The compact path took 188.09 s including ingestion and verification, compared with 40.13 s for the resident pyramid. Use the resident path when its pixels fit in memory and latency matters.
+
 **Detector planning.** One 240-frame query selected 16 frames. The first query took 1.086 s including index construction, against 14.023 s for batched dense inference and 1.297 s for a hand-optimized early filter. All 27 requested detection rows matched exactly. Raw decoding was at parity. See [the benchmarking protocol](BENCHMARKS.md) before interpreting the ratios.
 
 ## Install

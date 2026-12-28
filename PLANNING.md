@@ -4,6 +4,8 @@
 
 A narrow workload cleared 100×. Finding the nearest other frame for every frame in the seven videos took 1.203 seconds including index construction, versus 171.860 seconds for a vectorized scan of the resident pixels. That is **142.91×**. In 11,234 of 11,529 cases the winner was the previous or next frame. The warehouse receiving video contributed 97% of the scan time. A workload that excludes nearby frames is a better indicator for retrieval across time.
 
+The [ingestion and selective decoding study](SELECTIVE.md) reruns these queries after dropping the decoded timeline. It includes an additional 168 queries beyond the stored neighborhood.
+
 ## What each comparison pays for
 
 | Job | Queries | Native scan on cached RGB | Earlier pivot index | Pyramid index | Gain vs scan | Gain vs pivot |
