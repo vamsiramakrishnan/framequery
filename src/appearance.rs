@@ -20,7 +20,7 @@ pub struct Matches {
     pub verified: usize,
 }
 
-fn invalid(message: &str) -> io::Error {
+pub(crate) fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
@@ -35,15 +35,55 @@ fn bound_for(x: &[u32; PIVOTS], y: &[u32; PIVOTS]) -> u32 {
     x.iter().zip(y).map(|(a, b)| a.abs_diff(*b)).max().unwrap()
 }
 
-fn verify(a: &[u8], b: &[u8], limit: u32) -> u32 {
+// Both the exhaustive control and the indexed paths use the same cutoff kernel.
+// The first 1 KiB is often enough to reject a distant frame.
+pub(crate) fn verify(a: &[u8], b: &[u8], limit: u32) -> u32 {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: the runtime dispatch establishes AVX2 support.
+        return unsafe { avx2_cutoff(a, b, limit) };
+    }
     let mut d = 0;
-    for (x, y) in a.chunks(4096).zip(b.chunks(4096)) {
+    for (x, y) in a.chunks(1024).zip(b.chunks(1024)) {
         d += sad(x, y);
         if d > limit {
             break;
         }
     }
     d
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn avx2_cutoff(a: &[u8], b: &[u8], limit: u32) -> u32 {
+    use std::arch::x86_64::*;
+    let mut distance = 0;
+    for (x, y) in a.chunks(1024).zip(b.chunks(1024)) {
+        let mut sum = _mm256_setzero_si256();
+        let mut xs = x.chunks_exact(32);
+        let mut ys = y.chunks_exact(32);
+        for (u, v) in xs.by_ref().zip(ys.by_ref()) {
+            // SAFETY: chunks_exact gives each unaligned load all 32 bytes.
+            let (u, v) = unsafe {
+                (
+                    _mm256_loadu_si256(u.as_ptr().cast()),
+                    _mm256_loadu_si256(v.as_ptr().cast()),
+                )
+            };
+            sum = _mm256_add_epi64(sum, _mm256_sad_epu8(u, v));
+        }
+        // Four 64-bit SAD lanes, each holds at most 256 * 255.
+        let halves = _mm_add_epi64(
+            _mm256_castsi256_si128(sum),
+            _mm256_extracti128_si256::<1>(sum),
+        );
+        distance += (_mm_cvtsi128_si64(halves) + _mm_extract_epi64::<1>(halves)) as u32;
+        distance += sad(xs.remainder(), ys.remainder());
+        if distance > limit {
+            break;
+        }
+    }
+    distance
 }
 
 impl<B: AsRef<[u8]>> AppearanceIndex<B> {
@@ -206,6 +246,22 @@ mod tests {
                     want.truncate(k);
                     assert_eq!(idx.nearest(q, k, r).unwrap().hits, want);
                     assert_eq!(idx.scan(q, k, r).unwrap().hits, want);
+                }
+            }
+        }
+    }
+    #[test]
+    fn cutoff_matches_scalar_for_unaligned_rows_and_tails() {
+        for n in [1, 7, 31, 32, 63, 254, 1023, 1024, 1025, 4097, 150528] {
+            let a = vec![255; n + 1];
+            let b = vec![0; n + 3];
+            let d = sad(&a[1..], &b[3..]);
+            for limit in [0, 254, d - 1, d, d + 1, u32::MAX] {
+                let checked = verify(&a[1..], &b[3..], limit);
+                if d <= limit {
+                    assert_eq!(checked, d);
+                } else {
+                    assert!(checked > limit);
                 }
             }
         }

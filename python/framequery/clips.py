@@ -150,3 +150,9 @@ class ClipStore:
         from ._native import AppearanceIndex
 
         return AppearanceIndex(self._pixels, self._rgb.strides[0])
+
+    def pyramid_index(self):
+        """Build exact spatial and temporal search bounds over immutable cached RGB."""
+        from ._native import PyramidIndex
+
+        return PyramidIndex(self._pixels, self._rgb.shape[2], self._rgb.shape[1])

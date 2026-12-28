@@ -13,6 +13,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyBuilder>()?;
     m.add_class::<PyIndex>()?;
     m.add_class::<PyAppearance>()?;
+    m.add_class::<PyPyramid>()?;
     crate::online::register(m)?;
     Ok(())
 }
@@ -163,6 +164,45 @@ impl PyAppearance {
     }
 
     /// Return sorted (sum of absolute RGB differences, frame ID) pairs, and verification count.
+    #[pyo3(signature=(query, k=1, radius=0, *, scan=false))]
+    fn nearest(
+        &self,
+        py: Python<'_>,
+        query: usize,
+        k: usize,
+        radius: usize,
+        scan: bool,
+    ) -> PyResult<(Vec<(u32, usize)>, usize)> {
+        let result = py
+            .detach(|| {
+                if scan {
+                    self.0.scan(query, k, radius)
+                } else {
+                    self.0.nearest(query, k, radius)
+                }
+            })
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok((result.hits, result.verified))
+    }
+}
+
+#[pyclass(name = "PyramidIndex", frozen, module = "framequery._native")]
+struct PyPyramid(crate::pyramid::PyramidIndex<PyBackedBytes>);
+
+#[pymethods]
+impl PyPyramid {
+    #[new]
+    fn new(py: Python<'_>, pixels: PyBackedBytes, width: usize, height: usize) -> PyResult<Self> {
+        py.detach(move || crate::pyramid::PyramidIndex::new(pixels, width, height))
+            .map(Self)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+    #[getter]
+    fn index_bytes(&self) -> usize {
+        self.0.index_bytes()
+    }
+
+    /// Sorted (RGB distance, display index) pairs and count of pixel checks.
     #[pyo3(signature=(query, k=1, radius=0, *, scan=false))]
     fn nearest(
         &self,

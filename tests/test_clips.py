@@ -158,3 +158,12 @@ def test_conflicting_frame_counts_do_not_publish(clip, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="counts disagree"):
         ClipStore.open(clip, tmp_path, build=True)
     assert not list(tmp_path.iterdir())
+
+
+def test_pyramid_survives_store_release(clip, tmp_path):
+    store = ClipStore.open(clip, tmp_path, region=(1, 3, 70, 51), build=True)
+    pyramid = store.pyramid_index()
+    pivot = store.appearance_index()
+    del store
+    for i in range(24):
+        assert pyramid.nearest(i, 5, 4)[0] == pivot.nearest(i, 5, 4, scan=True)[0]
