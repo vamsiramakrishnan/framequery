@@ -1,0 +1,242 @@
+{
+  "model": "e8b8ab5c0a6c07e24778f51144339c87f451a2c1e1f93e3b84217eaa316a1d92",
+  "checkpoint_sha256": "047dcff4addef86ea5bc2eff13c9614dc11f47ab1160d0a71a25e7db994f4e1f",
+  "torch": "2.16.0+cpu",
+  "torchvision": "0.29.2+cpu",
+  "streams": 6,
+  "observations": 384,
+  "queries": 16,
+  "unverified_top_window_same_direction": 5,
+  "verified_top_transition_matches_numpy": 16,
+  "synchronized_wrist_candidates": 32,
+  "ambiguous": 0,
+  "database_bytes": 2056192,
+  "build_s": 3.4716201049996016,
+  "reopen_and_queries_s": 0.1749767240003166,
+  "checks": [
+    {
+      "source": "episode0",
+      "query": 15,
+      "rising": true,
+      "target": "episode1/high",
+      "unfiltered_window": 451,
+      "same_direction": false,
+      "filtered_frame": 426,
+      "oracle_frame": 426,
+      "wrist_frames": {
+        "left": 16,
+        "right": 18
+      }
+    },
+    {
+      "source": "episode0",
+      "query": 275,
+      "rising": false,
+      "target": "episode1/high",
+      "unfiltered_window": 578,
+      "same_direction": false,
+      "filtered_frame": 451,
+      "oracle_frame": 451,
+      "wrist_frames": {
+        "left": 278,
+        "right": 271
+      }
+    },
+    {
+      "source": "episode0",
+      "query": 417,
+      "rising": true,
+      "target": "episode1/high",
+      "unfiltered_window": 451,
+      "same_direction": false,
+      "filtered_frame": 578,
+      "oracle_frame": 578,
+      "wrist_frames": {
+        "left": 416,
+        "right": 415
+      }
+    },
+    {
+      "source": "episode0",
+      "query": 442,
+      "rising": false,
+      "target": "episode1/high",
+      "unfiltered_window": 578,
+      "same_direction": false,
+      "filtered_frame": 451,
+      "oracle_frame": 451,
+      "wrist_frames": {
+        "left": 445,
+        "right": 445
+      }
+    },
+    {
+      "source": "episode0",
+      "query": 628,
+      "rising": true,
+      "target": "episode1/high",
+      "unfiltered_window": 766,
+      "same_direction": false,
+      "filtered_frame": 158,
+      "oracle_frame": 158,
+      "wrist_frames": {
+        "left": 631,
+        "right": 629
+      }
+    },
+    {
+      "source": "episode0",
+      "query": 733,
+      "rising": false,
+      "target": "episode1/high",
+      "unfiltered_window": 766,
+      "same_direction": true,
+      "filtered_frame": 766,
+      "oracle_frame": 766,
+      "wrist_frames": {
+        "left": 734,
+        "right": 736
+      }
+    },
+    {
+      "source": "episode0",
+      "query": 982,
+      "rising": true,
+      "target": "episode1/high",
+      "unfiltered_window": 1105,
+      "same_direction": false,
+      "filtered_frame": 987,
+      "oracle_frame": 987,
+      "wrist_frames": {
+        "left": 980,
+        "right": 980
+      }
+    },
+    {
+      "source": "episode0",
+      "query": 1031,
+      "rising": false,
+      "target": "episode1/high",
+      "unfiltered_window": 1105,
+      "same_direction": true,
+      "filtered_frame": 1105,
+      "oracle_frame": 1105,
+      "wrist_frames": {
+        "left": 1032,
+        "right": 1027
+      }
+    },
+    {
+      "source": "episode1",
+      "query": 158,
+      "rising": true,
+      "target": "episode0/high",
+      "unfiltered_window": 733,
+      "same_direction": false,
+      "filtered_frame": 628,
+      "oracle_frame": 628,
+      "wrist_frames": {
+        "left": 156,
+        "right": 154
+      }
+    },
+    {
+      "source": "episode1",
+      "query": 271,
+      "rising": false,
+      "target": "episode0/high",
+      "unfiltered_window": 628,
+      "same_direction": false,
+      "filtered_frame": 733,
+      "oracle_frame": 733,
+      "wrist_frames": {
+        "left": 274,
+        "right": 274
+      }
+    },
+    {
+      "source": "episode1",
+      "query": 426,
+      "rising": true,
+      "target": "episode0/high",
+      "unfiltered_window": 417,
+      "same_direction": true,
+      "filtered_frame": 417,
+      "oracle_frame": 417,
+      "wrist_frames": {
+        "left": 428,
+        "right": 424
+      }
+    },
+    {
+      "source": "episode1",
+      "query": 451,
+      "rising": false,
+      "target": "episode0/high",
+      "unfiltered_window": 417,
+      "same_direction": false,
+      "filtered_frame": 442,
+      "oracle_frame": 442,
+      "wrist_frames": {
+        "left": 447,
+        "right": 452
+      }
+    },
+    {
+      "source": "episode1",
+      "query": 578,
+      "rising": true,
+      "target": "episode0/high",
+      "unfiltered_window": 417,
+      "same_direction": true,
+      "filtered_frame": 417,
+      "oracle_frame": 417,
+      "wrist_frames": {
+        "left": 578,
+        "right": 580
+      }
+    },
+    {
+      "source": "episode1",
+      "query": 766,
+      "rising": false,
+      "target": "episode0/high",
+      "unfiltered_window": 628,
+      "same_direction": false,
+      "filtered_frame": 733,
+      "oracle_frame": 733,
+      "wrist_frames": {
+        "left": 763,
+        "right": 762
+      }
+    },
+    {
+      "source": "episode1",
+      "query": 987,
+      "rising": true,
+      "target": "episode0/high",
+      "unfiltered_window": 628,
+      "same_direction": true,
+      "filtered_frame": 628,
+      "oracle_frame": 628,
+      "wrist_frames": {
+        "left": 983,
+        "right": 983
+      }
+    },
+    {
+      "source": "episode1",
+      "query": 1105,
+      "rising": false,
+      "target": "episode0/high",
+      "unfiltered_window": 628,
+      "same_direction": false,
+      "filtered_frame": 275,
+      "oracle_frame": 275,
+      "wrist_frames": {
+        "left": 1107,
+        "right": 1104
+      }
+    }
+  ]
+}
