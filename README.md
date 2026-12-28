@@ -2,6 +2,8 @@
 
 FrameQuery plans exact video reads in Rust and runs them through TorchCodec. An [investigation](INVESTIGATIONS.md) can start from a telemetry event, open synchronized camera views, then request full-resolution evidence with source versions, timestamps and RGB hashes. Use the Python SDK or the local MCP server.
 
+**[Window query optimizer](OPTIMIZER.md).** Find any, first or all matches, reuse scores across overlapping questions and return unresolved frames when a budget runs out. In [two sweeps of ten fresh recordings](evidence/optimizer.md), FrameQuery took 22.324 s against 20.598 s for optimized cached TorchCodec (0.923×). All 56 sampled industrial windows and 55 robot transitions agreed with the reference. Detector accuracy is reported separately.
+
 **How fast is a complete investigation?** In [matched real-footage trials](evidence/investigations.md), deterministic MCP workflows took 22.41 s against 23.84 s for a hand-cached TorchCodec pipeline. Adding a constrained local language model to select the workflow gave 1.002× across both run orders. Both paths returned identical evidence. SSDLite found 13 of 24 positive warehouse samples. Telemetry located all 16 robot transitions. The cached control was faster on warm repeats.
 
 [Warehouse and robotics benchmarks](PLANNING.md) cover exact [nearest-frame search](evidence/planning.md), [bounded online reads](ADAPTIVE.md) and [synchronized camera replay](MULTICAM.md). See the [earlier clip study](CLIPS.md) for fixed-crop retrieval and model inference.

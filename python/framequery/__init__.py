@@ -12,6 +12,7 @@ from .index import IndexCache, build_index
 from .investigate import Investigator
 from .models import FasterRCNN, SSDLite
 from .multicam import CameraWindow, MultiCameraPlan
+from .optimizer import Condition, Optimizer, Outcome, Signal, sequences
 from .promotion import HotIndexPool
 from .ranges import PacketMap
 from .reader import VideoReader
@@ -25,6 +26,7 @@ __all__ = [
     "CameraWindow",
     "Catalog",
     "ClipStore",
+    "Condition",
     "Consumer",
     "Corpus",
     "EvidenceCache",
@@ -37,6 +39,8 @@ __all__ = [
     "Investigator",
     "MultiCameraPlan",
     "Observation",
+    "Optimizer",
+    "Outcome",
     "PacketMap",
     "Plan",
     "PyramidIndex",
@@ -46,6 +50,7 @@ __all__ = [
     "SearchIndex",
     "Segment",
     "Session",
+    "Signal",
     "TrackIndex",
     "VideoReader",
     "build_index",
@@ -54,4 +59,5 @@ __all__ = [
     "pipeline_fingerprint",
     "plan_batches",
     "run_shared",
+    "sequences",
 ]

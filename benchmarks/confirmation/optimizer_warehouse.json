@@ -1,0 +1,63 @@
+{
+  "codec": "h264",
+  "width": 1920,
+  "height": 1080,
+  "sources": {
+    "aisle": {
+      "source": "https://data.mendeley.com/datasets/xjmtb22pff/1",
+      "license": "CC-BY-4.0",
+      "note": "Önal and Dandıl (2024), Video Dataset for Safe and Unsafe Behaviours, via Voxel51. Original clip. All clips are evaluation only."
+    },
+    "production": {
+      "source": "https://data.mendeley.com/datasets/xjmtb22pff/1",
+      "license": "CC-BY-4.0",
+      "note": "Önal and Dandıl (2024), Video Dataset for Safe and Unsafe Behaviours, via Voxel51. Original clip. All clips are evaluation only."
+    }
+  },
+  "clips": [
+    {
+      "split": "aisle",
+      "frames": 101,
+      "avg_frame_rate": "258560/10263",
+      "video": {
+        "path": "7_te4.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/7_te4.mp4",
+        "bytes": 2396553,
+        "sha256": "edffc7547cd187b138e05c92440732e8ada60fe96061d90b9b0022ba4065a48d"
+      }
+    },
+    {
+      "split": "production",
+      "frames": 260,
+      "avg_frame_rate": "5114720/205563",
+      "video": {
+        "path": "4_te7.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/4_te7.mp4",
+        "bytes": 5462652,
+        "sha256": "748de33429fba32fef529f4da7a2ceae194c71c44659ae7d54216a88b0a36b73"
+      }
+    },
+    {
+      "split": "production",
+      "frames": 46,
+      "avg_frame_rate": "25/1",
+      "video": {
+        "path": "6_te10.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/6_te10.mp4",
+        "bytes": 3308650,
+        "sha256": "070f88742836fc0cc4235aed12a4825471d1b8582c008d1cdf03a84ced65053c"
+      }
+    },
+    {
+      "split": "production",
+      "frames": 126,
+      "avg_frame_rate": "1251/50",
+      "video": {
+        "path": "2_te4.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/2_te4.mp4",
+        "bytes": 9617742,
+        "sha256": "4dd7a65401b29b07433faceb1c79637860c2fffef969971ce00654e45d387720"
+      }
+    }
+  ]
+}
