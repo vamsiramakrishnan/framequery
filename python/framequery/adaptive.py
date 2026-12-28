@@ -113,6 +113,11 @@ class AdaptiveReader:
         return self._n
 
     @property
+    def frame_shape(self):
+        """Height, width and channel count after cropping."""
+        return self._out
+
+    @property
     def stats(self):
         """Count hits and misses once per distinct requested ID in each call."""
         with self._lock:

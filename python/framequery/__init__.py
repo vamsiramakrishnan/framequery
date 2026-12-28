@@ -12,6 +12,7 @@ from .multicam import CameraWindow, MultiCameraPlan
 from .ranges import PacketMap
 from .reader import VideoReader
 from .remote import GCSReader, RangeError
+from .search import SearchIndex
 
 __all__ = [
     "AdaptiveReader",
@@ -31,6 +32,7 @@ __all__ = [
     "Query",
     "RangeError",
     "SSDLite",
+    "SearchIndex",
     "Session",
     "VideoReader",
     "build_index",

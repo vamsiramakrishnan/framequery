@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "framequery"
-version = "0.1.0+planning.1"
+version = "0.1.0+planning.2"
 requires-python = ">=3.10"
 description = "Exact video query planning and indexed execution with TorchCodec"
 dependencies = ["av>=14"]

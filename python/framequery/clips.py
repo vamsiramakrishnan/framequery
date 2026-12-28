@@ -13,6 +13,33 @@ from ._native import fingerprint
 _HEADER = struct.Struct("<32sQII")  # pipeline/source key, count, height, width
 
 
+def _identity(source, region, threads, version):
+    """Bind an immutable projection to its source and CPU decoder configuration."""
+    import torch
+    import torchcodec
+    from torchcodec._core import get_ffmpeg_library_versions
+
+    if region is not None:
+        region = tuple(map(operator.index, region))
+        if len(region) != 4:
+            raise ValueError("Expected four coordinates")
+    if operator.index(threads) < 1:
+        raise ValueError("Expected at least one thread")
+    digest = fingerprint(source)
+    pipeline = [
+        version,
+        region,
+        str(torch.__version__),
+        torchcodec.__version__,
+        get_ffmpeg_library_versions(),
+        int(threads),
+    ]
+    key = hashlib.sha256(
+        digest + json.dumps(pipeline, sort_keys=True).encode()
+    ).digest()
+    return key, digest, region
+
+
 def _build(source, dest, key, region, threads, digest):
     import numpy as np
     from torchcodec.decoders import VideoDecoder
@@ -74,29 +101,9 @@ class ClipStore:
         Memory and disk are proportional to frame count times projected area.
         """
         import numpy as np
-        import torch
-        import torchcodec
-        from torchcodec._core import get_ffmpeg_library_versions
 
         source = Path(source)
-        if region is not None:
-            region = tuple(map(operator.index, region))
-            if len(region) != 4:
-                raise ValueError("Expected four coordinates")
-        if operator.index(threads) < 1:
-            raise ValueError("Expected at least one thread")
-        digest = fingerprint(source)
-        pipeline = [
-            "fq-rgb-1",
-            region,
-            str(torch.__version__),
-            torchcodec.__version__,
-            get_ffmpeg_library_versions(),
-            int(threads),
-        ]
-        key = hashlib.sha256(
-            digest + json.dumps(pipeline, sort_keys=True).encode()
-        ).digest()
+        key, digest, region = _identity(source, region, threads, "fq-rgb-1")
         dest = Path(cache) / (key.hex() + ".fqrgb")
         if build and not dest.exists():
             _build(source, dest, key, region, threads, digest)
