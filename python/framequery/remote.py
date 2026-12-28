@@ -1,4 +1,4 @@
-"""Seekable, generation-pinned range access to public Google Cloud Storage objects."""
+"""Seekable, generation-pinned range access to Google Cloud Storage objects."""
 
 from __future__ import annotations
 
@@ -11,9 +11,13 @@ from collections import OrderedDict
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
+from typing import TYPE_CHECKING, Literal
 from urllib.error import HTTPError
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+if TYPE_CHECKING:
+    from google.auth.credentials import Credentials
 
 __all__ = ["GCSReader", "RangeError"]
 
@@ -29,7 +33,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 def _gcs_url(source: str) -> str:
     if not isinstance(source, str):
-        raise TypeError("expected a gs:// or public GCS HTTPS string")
+        raise TypeError("expected a gs:// or GCS HTTPS string")
     if source != source.strip() or re.search(r"[\x00-\x1f\x7f?#]", source):
         raise ValueError("unexpected control character, query or fragment in GCS URI")
     uri = urlsplit(source)
@@ -65,8 +69,56 @@ def _positive(value: int, label: str, minimum: int = 1) -> int:
     return value
 
 
+class _GoogleAuth:
+    """Serialize refresh across concurrent range requests from a single reader."""
+
+    def __init__(self, credentials: Credentials | Literal["adc"]):
+        try:
+            import google.auth
+            from google.auth.credentials import Credentials, with_scopes_if_required
+            from google.auth.transport.requests import Request as AuthRequest
+        except ImportError:
+            raise ImportError("Install framequery[gcs] for private GCS reads") from None
+
+        scopes = ["https://www.googleapis.com/auth/devstorage.read_only"]
+        if not isinstance(credentials, Credentials) and credentials != "adc":
+            raise TypeError("credentials must be a Google credential object or 'adc'")
+        try:
+            if isinstance(credentials, str):
+                self.credentials, _ = google.auth.default(scopes=scopes)
+            else:
+                self.credentials = with_scopes_if_required(credentials, scopes)
+        except Exception:  # noqa: BLE001 - provider errors can include secrets
+            raise RangeError("GCS credential initialization failed") from None
+        self.transport = AuthRequest()
+        self.lock = threading.Lock()
+
+    def authorize(self, request: Request, rejected: str | None) -> str:
+        headers: dict[str, str] = {}
+        with self.lock:
+            try:
+                # Another worker may already have replaced this rejected token.
+                if rejected and rejected == f"Bearer {self.credentials.token}":
+                    self.credentials.refresh(self.transport)
+                self.credentials.before_request(
+                    self.transport, "GET", request.full_url, headers
+                )
+            except Exception:  # noqa: BLE001 - provider errors can include secrets
+                raise RangeError("GCS authentication failed") from None
+        value = headers.get("authorization", "")
+        if not isinstance(value, str) or not re.fullmatch(r"Bearer [!-~]+", value):
+            raise RangeError("GCS bearer authorization missing or malformed")
+        # Only pass the credential on the original request. Never forward other
+        # credential headers such as a quota project or caller-supplied Host.
+        request.add_unredirected_header("Authorization", value)
+        return value
+
+
 class GCSReader(io.RawIOBase):
-    """A seekable read-only cursor for an anonymous, nonempty GCS object.
+    """A seekable read-only cursor for a nonempty GCS object.
+
+    Anonymous by default. Pass credentials="adc" or a Google credentials
+    instance and an explicit generation to read a private object.
 
     The first response fixes the generation, ETag and length. With a known
     generation, initial_ranges can be fetched alongside the first block. For subsequent
@@ -85,11 +137,13 @@ class GCSReader(io.RawIOBase):
         read_ahead: int = 2,
         timeout: float = 20.0,
         generation: str | int | None = None,
+        credentials: Credentials | Literal["adc"] | None = None,
         initial_ranges: Iterable[tuple[int, int]] = (),
         workers: int = 4,
     ):
         super().__init__()
         self._lock = threading.RLock()
+        self._auth = None
         self._counter_lock = threading.Lock()
         self._cache: OrderedDict[int, bytes] = OrderedDict()
         self._cached = self._hits = self._requests = self._bytes = self._pos = 0
@@ -114,7 +168,17 @@ class GCSReader(io.RawIOBase):
         self._generation = str(generation) if generation is not None else ""
         self._size = 0
         self._etag = ""
-        self.prefetch(initial_ranges, workers=workers)
+        if credentials is not None:
+            if not self._generation:
+                raise ValueError("Private reads require a pinned generation")
+            if {".", ".."}.intersection(unquote(urlsplit(self._url).path).split("/")):
+                raise ValueError("Ambiguous GCS path")
+            self._auth = _GoogleAuth(credentials)
+        try:
+            self.prefetch(initial_ranges, workers=workers)
+        except BaseException:
+            self.close()
+            raise
 
     @property
     def generation(self) -> str:
@@ -178,6 +242,23 @@ class GCSReader(io.RawIOBase):
             raise RangeError("object metadata changed")
         return size, gen, tag, length
 
+    def _open_range(self, url: str, headers: dict[str, str]):
+        rejected = None
+        while True:
+            request = Request(url, headers=headers)
+            if self._auth is not None:
+                value = self._auth.authorize(request, rejected)
+            with self._counter_lock:
+                self._requests += 1
+            try:
+                return build_opener(_NoRedirect()).open(request, timeout=self._timeout)
+            except HTTPError as exc:
+                exc.close()
+                if self._auth is not None and exc.code == 401 and rejected is None:
+                    rejected = value
+                    continue
+                raise RangeError(f"GCS returned HTTP {exc.code}") from None
+
     def _fetch(self, start: int, end: int) -> bytes:
         url = self._url
         if self._generation:
@@ -185,12 +266,8 @@ class GCSReader(io.RawIOBase):
         headers = {"Range": f"bytes={start}-{end}", "Accept-Encoding": "identity"}
         if self._etag:
             headers["If-Match"] = self._etag
-        with self._counter_lock:
-            self._requests += 1
         try:
-            with build_opener(_NoRedirect()).open(
-                Request(url, headers=headers), timeout=self._timeout
-            ) as response:
+            with self._open_range(url, headers) as response:
                 # Parallel initial reads must agree on all metadata even if their
                 # bodies arrive out of order. No bytes are published until validated.
                 with self._counter_lock:
@@ -211,11 +288,8 @@ class GCSReader(io.RawIOBase):
                     raise RangeError("oversized range body")
         except RangeError:
             raise
-        except HTTPError as exc:
-            exc.close()
-            raise RangeError(f"GCS returned HTTP {exc.code}") from exc
-        except (OSError, HTTPException) as exc:
-            raise RangeError("GCS range transfer failed") from exc
+        except (OSError, HTTPException):
+            raise RangeError("GCS range transfer failed") from None
         return bytes(body)
 
     def _put(self, key: int, data: bytes) -> None:
@@ -346,4 +420,7 @@ class GCSReader(io.RawIOBase):
         with self._lock:
             self._cache.clear()
             self._cached = 0
+            if self._auth is not None:
+                self._auth.transport.session.close()
+                self._auth = None
             super().close()

@@ -10,8 +10,12 @@ import subprocess
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 
 from .remote import GCSReader, RangeError, _gcs_url
+
+if TYPE_CHECKING:
+    from google.auth.credentials import Credentials
 
 
 def _layout(path: Path, size: int) -> tuple[int, int]:
@@ -172,6 +176,7 @@ class PacketMap:
         cache_bytes: int = 24 * 1024**2,
         block_size: int = 65536,
         workers: int = 4,
+        credentials: Credentials | Literal["adc"] | None = None,
     ) -> GCSReader:
         """Open a generation-pinned reader. The caller must close the returned cursor."""
         reader = GCSReader(
@@ -182,6 +187,7 @@ class PacketMap:
             block_size=block_size,
             read_ahead=0,
             workers=workers,
+            credentials=credentials,
         )
         try:
             if (

@@ -1,4 +1,4 @@
-# Public Google Cloud Storage byte ranges
+# Google Cloud Storage byte ranges
 
 Use `GCSReader` to give TorchCodec a seekable binary cursor. For sparse access, supply a trusted frame mapping prepared for that exact object generation. TorchCodec's default exact mode may scan the entire file to build its own mapping. This transport works directly with a decoder and is separate from the local-path Session index.
 
@@ -24,7 +24,26 @@ def read_frames(uri, generation, frame_mapping, frame_ids, byte_windows):
         return batch, source.stats
 ```
 
-Pass plain object names as `gs://bucket/key` or percent-encoded HTTPS paths on `storage.googleapis.com`. The client uses anonymous HTTPS and rejects redirects, query strings, fragments and other hosts. Private credentials, signed URLs and user-project billing headers are unsupported. Each decoder needs an independent cursor. The context manager clears the block cache on exit.
+Pass plain object names as `gs://bucket/key` or percent-encoded HTTPS paths on `storage.googleapis.com`. The client uses anonymous HTTPS by default and rejects redirects, query strings, fragments and other hosts. Signed URLs and user-project billing headers are unsupported. Each decoder needs an independent cursor. The context manager clears the block cache on exit.
+
+## Private objects
+
+Install `python -m pip install '.[gcs,torch]'` and configure [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials) for the worker. Grant the worker access to the intended objects. Supply a trusted object URI and generation from the ingest manifest. Enforce tenant and object authorization in the application before opening a cursor.
+
+```python
+from framequery import GCSReader
+
+def read_private_window(uri, generation, offset, length):
+    with GCSReader(uri, generation=generation, credentials="adc") as source:
+        source.seek(offset)
+        return source.read(length)
+```
+
+- `credentials="adc"` opts into [Google Auth discovery](https://google-auth.readthedocs.io/en/latest/reference/google.auth.html#google.auth.default). You can also pass an in-process `google.auth.credentials.Credentials` instance. Both forms require the generation before the first fetch. The reader requests the [storage read-only scope](https://cloud.google.com/storage/docs/oauth-scopes) when credentials require scoping. Existing credentials may have wider privileges.
+- The reader uses Google Auth for token refresh. It serializes refresh within the cursor, sends only bearer authorization to the original Storage endpoint, and retries one HTTP 401 per range after replacing the rejected token. A second 401, HTTP 403, stale generation or authentication error aborts the request. Private reads never fall back to anonymous access.
+- `packets.reader(ids, credentials="adc")` also works with the packet map below. The reader pins the [object generation](https://cloud.google.com/storage/docs/xml-api/get-object-download) for every request. Store the generation separately from the URI. Request counts include media retries and exclude credential acquisition.
+
+The authenticated path was tested with synthetic credentials and a simulated GCS transport. A generated H.264 fixture exercised mapped decoding. Six requested positions on each of the original forklift and robot clips (`7_te6.mp4`, `episode0.mp4`) matched direct CPU TorchCodec on RGB, timestamps and durations. These two files do not satisfy the packet layout below. Default exact seeking fetched the full objects in this check, 6,273,180 and 6,356,921 bytes respectively in ten range requests each. Run `python tests/test_private_gcs.py footage` after [downloading the pinned files](SELECTIVE.md#reproduce) to reproduce the offline replay. Live private bucket access and IAM policy behavior remain unverified.
 
 ## Plan from a trusted local copy
 
@@ -56,7 +75,7 @@ The planner supports front-indexed, unfragmented MP4 with a single H.264 video t
 - On an ordinary open, the first block fixes generation, ETag and byte length. An explicit generation pins the very first request. All following requests use the generation query parameter and the observed ETag as an If-Match condition.
 - `initial_ranges` accepts (offset, length) pairs with an explicit generation. The reader includes block zero, coalesces adjacent aligned ranges and fetches concurrently. Parallel initial requests all carry the generation and must agree on ETag and size before the cache is populated. Use `reader.prefetch(ranges, workers=4)` after opening to warm additional windows without changing the cursor.
 - The default block size is 256 KiB, with up to two extra blocks on an ordinary small read miss. Requests stop at a cached neighbor or EOF. The default 8 MiB LRU bound applies to retained compressed bytes. A prefetch set must fit in the cache after alignment. Temporary response and assembly buffers, Python bookkeeping, decoder state and caller-owned results are additional memory. Use sized reads to bound returned data. Reading to EOF can return the whole object.
-- Only exact 206 responses with a consistent Content-Range, Content-Length, strong ETag, generation and identity encoding are accepted. Short chunks are reassembled. A truncated body raises RangeError and preserves the caller's cursor. Prefetch publishes only after all responses succeed. Empty objects are unsupported. The client makes one attempt per range. A failed network read can be retried at the original cursor position.
+- Only exact 206 responses with a consistent Content-Range, Content-Length, strong ETag, generation and identity encoding are accepted. Short chunks are reassembled. A truncated body raises RangeError and preserves the caller's cursor. Prefetch publishes only after all responses succeed. Empty objects are unsupported. The client makes one attempt per range except for the authenticated 401 retry above. A failed network read can be retried at the original cursor position.
 
 ## Measured on a public MP4
 
@@ -83,7 +102,7 @@ From the project root, install the package and its torch and test extras. These 
 
 ```bash
 python benchmarks/remote_bench.py --verify
-python -m pytest -q tests/test_remote.py
+python -m pytest -q tests/test_remote.py tests/test_private_gcs.py
 ```
 
 The following commands make live anonymous requests. Supply a local copy of the linked sample to create the reusable mapping. Its SHA-256 must match the captured generation. Each command downloads the whole sample for its control in addition to range requests.
