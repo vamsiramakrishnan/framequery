@@ -8,6 +8,8 @@ fn plan(py: Python<'_>, requests: Vec<Vec<usize>>, batch_size: usize) -> PyResul
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(plan, m)?)?;
+    m.add_function(wrap_pyfunction!(probe_waves, m)?)?;
+    m.add_function(wrap_pyfunction!(sequences, m)?)?;
     m.add_function(wrap_pyfunction!(fingerprint, m)?)?;
     m.add_function(wrap_pyfunction!(resolve, m)?)?;
     m.add_class::<PyBuilder>()?;
@@ -280,4 +282,21 @@ impl PyBounds {
         py.detach(|| crate::pyramid::PyramidBounds::distances(query, pixels))
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
+}
+
+#[pyfunction]
+#[pyo3(signature=(windows, priorities=None))]
+fn probe_waves(
+    py: Python<'_>,
+    windows: Vec<Vec<usize>>,
+    priorities: Option<std::collections::HashMap<usize, f64>>,
+) -> PyResult<crate::optimizer::ProbeWaves> {
+    py.detach(move || crate::optimizer::probe_waves(&windows, priorities.as_ref()))
+        .map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+fn sequences(py: Python<'_>, stages: Vec<Vec<usize>>, max_gap: usize) -> PyResult<Vec<Vec<usize>>> {
+    py.detach(move || crate::optimizer::sequences(&stages, max_gap))
+        .map_err(|e| PyValueError::new_err(e.to_string()))
 }

@@ -51,6 +51,14 @@ class Session:
     def scan(self, path):
         return Query(self, Path(path).resolve(strict=True))
 
+    def optimize(self, path, **options):
+        """Open a windowed investigation with an independent per-video cache."""
+        from .optimizer import Optimizer
+
+        if str(self.device) != "cpu":
+            raise ValueError("Window optimization requires a CPU session")
+        return Optimizer(path, batch_size=self.batch_size, **options)
+
     def _key(self, path):
         from .catalog import pipeline_fingerprint
 

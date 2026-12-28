@@ -1,0 +1,39 @@
+{
+  "clips": {
+    "7_te4": {
+      "frames": [3, 9, 15, 22, 28, 34, 41, 47, 53, 59, 66, 72, 78, 85, 91, 97],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "center": [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0],
+      "uncertain": [],
+      "center_uncertain": [0, 1, 12]
+    },
+    "4_te7": {
+      "frames": [8, 24, 40, 56, 73, 89, 105, 121, 138, 154, 170, 186, 203, 219, 235, 251],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "center": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center_uncertain": []
+    },
+    "6_te10": {
+      "frames": [1, 4, 7, 10, 12, 15, 18, 21, 24, 27, 30, 33, 35, 38, 41, 44],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "center": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center_uncertain": []
+    },
+    "2_te4": {
+      "frames": [3, 11, 19, 27, 35, 43, 51, 59, 66, 74, 82, 90, 98, 106, 114, 122],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "center": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center_uncertain": []
+    }
+  },
+  "notes": [
+    "One visual annotation pass by a language-model agent, blind to detector results. Same eligibility, sampling and uncertainty definitions as ../optimizer_labels.json. No human adjudication.",
+    "All indices are zero-based. Each clip has a recognizable person throughout the 16 samples.",
+    "7_te4 has a seated worker on the right and a forklift driver. The driver moves into the middle third between samples 0 and 1 and leaves between 12 and 13. Cabin glass, motion blur and the dark controls obscure the driver’s extremities. Samples 0, 1 and 12 are flagged for center sensitivity.",
+    "4_te7 has a seated press operator. The left arm crosses x=640, but the midpoint of the visible person stays inside the center region.",
+    "6_te10 and 2_te4 have a standing or walking worker in dark clothing with red shoulders in the middle third throughout."
+  ]
+}

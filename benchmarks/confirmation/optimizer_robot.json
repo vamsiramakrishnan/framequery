@@ -1,0 +1,144 @@
+{
+  "note": "LeRobot Mobile ALOHA v2.1. Evaluation only, episode 13, held out from the pilot. The pinned shrimp card does not specify a license. Review terms before downloading. Source media are not redistributed.",
+  "camera": "observation.images.cam_high",
+  "fps": 50,
+  "width": 640,
+  "height": 480,
+  "codec": "av1",
+  "gripper_fields": {
+    "observation.state": {
+      "left_gripper": 6,
+      "right_gripper": 13
+    }
+  },
+  "sources": {
+    "shrimp": {
+      "source": "https://huggingface.co/datasets/lerobot/aloha_mobile_shrimp/tree/fad00dd88cb72d5206075895f0924ec0d5fcc7c1",
+      "license": "NOASSERTION",
+      "info_sha256": "e767d8876ca17d86c317c524c90c29648a26bdbbdf1de6bfa8fbc03fab22cd52"
+    },
+    "cabinet": {
+      "source": "https://huggingface.co/datasets/lerobot/aloha_mobile_cabinet/tree/d91337fadf5f9692ead0c89b638cacc4fa29792b",
+      "license": "MIT",
+      "info_sha256": "714504cd5f4426031c306e95e9cf9a11077e1570f7b34b21c44b2d153b11cffd"
+    },
+    "chair": {
+      "source": "https://huggingface.co/datasets/lerobot/aloha_mobile_chair/tree/f9b6dea20df5a03752bed9ded391ba1079046d68",
+      "license": "MIT",
+      "info_sha256": "5ed1d686c55068d690cd0f60c88f3541f0af7a0ec456a445bc6d33fa53de0422"
+    },
+    "elevator": {
+      "source": "https://huggingface.co/datasets/lerobot/aloha_mobile_elevator/tree/2892c9c7c431ccb8c8180efdc40643702cd0c15f",
+      "license": "MIT",
+      "info_sha256": "b8757def0bfaca4b35c36c6deaf748da622d4210ba64caf448213578eb545d1f"
+    },
+    "wash_pan": {
+      "source": "https://huggingface.co/datasets/lerobot/aloha_mobile_wash_pan/tree/bf9e5e928327b4b99f425eca0b3fe13bf078627d",
+      "license": "MIT",
+      "info_sha256": "2e98ab865646005b5b9f4efcdf6f8fcd06ba7751f00cc4e5e5d2cef3bb317c51"
+    },
+    "wipe_wine": {
+      "source": "https://huggingface.co/datasets/lerobot/aloha_mobile_wipe_wine/tree/3545a66132c50a78902e604539ea359a8ed06c3d",
+      "license": "MIT",
+      "info_sha256": "ddaa007a0746f33a8bfd23a520d4ed1299f35b560ab23916e10da5fba3fea144"
+    }
+  },
+  "clips": [
+    {
+      "split": "shrimp",
+      "frames": 3750,
+      "video": {
+        "path": "shrimp/13.mp4",
+        "url": "https://huggingface.co/datasets/lerobot/aloha_mobile_shrimp/resolve/fad00dd88cb72d5206075895f0924ec0d5fcc7c1/videos/chunk-000/observation.images.cam_high/episode_000013.mp4",
+        "bytes": 36001947,
+        "sha256": "498898f76c2d6dc97813307bc9eef0582c79ca835d7214e13dcb9ed5c5b5fd13"
+      },
+      "telemetry": {
+        "path": "shrimp/13.parquet",
+        "url": "https://huggingface.co/datasets/lerobot/aloha_mobile_shrimp/resolve/fad00dd88cb72d5206075895f0924ec0d5fcc7c1/data/train-00013-of-00018.parquet",
+        "bytes": 284124,
+        "sha256": "778e9cba2d884c5cb0faf10c04e8e41c8004a118397baea255174c157db44234"
+      }
+    },
+    {
+      "split": "cabinet",
+      "frames": 1500,
+      "video": {
+        "path": "cabinet/13.mp4",
+        "url": "https://huggingface.co/datasets/lerobot/aloha_mobile_cabinet/resolve/d91337fadf5f9692ead0c89b638cacc4fa29792b/videos/chunk-000/observation.images.cam_high/episode_000013.mp4",
+        "bytes": 6207733,
+        "sha256": "806dc41d69f7d9f8c762c5fd858286d3d256d64d8a04c61ae50bc14e00c51784"
+      },
+      "telemetry": {
+        "path": "cabinet/13.parquet",
+        "url": "https://huggingface.co/datasets/lerobot/aloha_mobile_cabinet/resolve/d91337fadf5f9692ead0c89b638cacc4fa29792b/data/chunk-000/episode_000013.parquet",
+        "bytes": 143723,
+        "sha256": "533f30000fc9205576b00b6bda8335712a62e95352543ceeb6ebbeb56d1813ac"
+      }
+    },
+    {
+      "split": "chair",
+      "frames": 2000,
+      "video": {
+        "path": "chair/13.mp4",
+        "url": "https://huggingface.co/datasets/lerobot/aloha_mobile_chair/resolve/f9b6dea20df5a03752bed9ded391ba1079046d68/videos/chunk-000/observation.images.cam_high/episode_000013.mp4",
+        "bytes": 16991570,
+        "sha256": "c0578b41da68e551b54c85b77e9fd08670ffe6ee2de219bd13fde8aca4c7cf97"
+      },
+      "telemetry": {
+        "path": "chair/13.parquet",
+        "url": "https://huggingface.co/datasets/lerobot/aloha_mobile_chair/resolve/f9b6dea20df5a03752bed9ded391ba1079046d68/data/chunk-000/episode_000013.parquet",
+        "bytes": 168398,
+        "sha256": "dab854fb721f0081c4196dac898202e8458da2e1ccd7beedc19b9f63baab0656"
+      }
+    },
+    {
+      "split": "elevator",
+      "frames": 2250,
+      "video": {
+        "path": "elevator/13.mp4",
+        "url": "https://huggingface.co/datasets/lerobot/aloha_mobile_elevator/resolve/2892c9c7c431ccb8c8180efdc40643702cd0c15f/videos/chunk-000/observation.images.cam_high/episode_000013.mp4",
+        "bytes": 10320806,
+        "sha256": "c53e70d54763da39c8abfd74d1bd29bd2ab796f7e286e2f8df4e70e1ab2c45f8"
+      },
+      "telemetry": {
+        "path": "elevator/13.parquet",
+        "url": "https://huggingface.co/datasets/lerobot/aloha_mobile_elevator/resolve/2892c9c7c431ccb8c8180efdc40643702cd0c15f/data/chunk-000/episode_000013.parquet",
+        "bytes": 179336,
+        "sha256": "9952bd6b6ca8c55382e6c5ecbe8e99693fbb8de54d86bbc064535e9c0ad86663"
+      }
+    },
+    {
+      "split": "wash_pan",
+      "frames": 1100,
+      "video": {
+        "path": "wash_pan/13.mp4",
+        "url": "https://huggingface.co/datasets/lerobot/aloha_mobile_wash_pan/resolve/bf9e5e928327b4b99f425eca0b3fe13bf078627d/videos/chunk-000/observation.images.cam_high/episode_000013.mp4",
+        "bytes": 10938222,
+        "sha256": "17b668f56dd5990f80449be1383c4be06c6175fd215729eb9c9f961c51227c56"
+      },
+      "telemetry": {
+        "path": "wash_pan/13.parquet",
+        "url": "https://huggingface.co/datasets/lerobot/aloha_mobile_wash_pan/resolve/bf9e5e928327b4b99f425eca0b3fe13bf078627d/data/chunk-000/episode_000013.parquet",
+        "bytes": 97973,
+        "sha256": "159e9ed73bf30e9f1974f37feabb5687882e2381f219912fa064b9311f9c80b7"
+      }
+    },
+    {
+      "split": "wipe_wine",
+      "frames": 1300,
+      "video": {
+        "path": "wipe_wine/13.mp4",
+        "url": "https://huggingface.co/datasets/lerobot/aloha_mobile_wipe_wine/resolve/3545a66132c50a78902e604539ea359a8ed06c3d/videos/chunk-000/observation.images.cam_high/episode_000013.mp4",
+        "bytes": 11385104,
+        "sha256": "81b04954d9eee8976f5f1386ad6ccd7acc4c2400d3a27cddbd4ac3dbdd119b6b"
+      },
+      "telemetry": {
+        "path": "wipe_wine/13.parquet",
+        "url": "https://huggingface.co/datasets/lerobot/aloha_mobile_wipe_wine/resolve/3545a66132c50a78902e604539ea359a8ed06c3d/data/chunk-000/episode_000013.parquet",
+        "bytes": 117071,
+        "sha256": "1453636a819fded43c4e941305c5b0e3cf337e948b9b3c30a4b37749e2596c0c"
+      }
+    }
+  ]
+}

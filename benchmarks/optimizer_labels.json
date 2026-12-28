@@ -1,0 +1,102 @@
+{
+  "clips": {
+    "3_te2": {
+      "frames": [8, 25, 42, 60, 77, 94, 111, 128, 146, 163, 180, 197, 214, 232, 249, 266],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "center_uncertain": []
+    },
+    "3_te4": {
+      "frames": [4, 14, 23, 32, 42, 51, 60, 70, 79, 89, 98, 107, 117, 126, 135, 145],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "center_uncertain": []
+    },
+    "3_te6": {
+      "frames": [3, 11, 19, 27, 35, 42, 50, 58, 66, 74, 82, 89, 97, 105, 113, 121],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1],
+      "center_uncertain": [13, 14, 15]
+    },
+    "3_te8": {
+      "frames": [2, 7, 11, 16, 21, 25, 30, 35, 39, 44, 49, 53, 58, 63, 67, 72],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "center_uncertain": []
+    },
+    "7_te1": {
+      "frames": [5, 16, 27, 38, 49, 60, 71, 82, 94, 105, 116, 127, 138, 149, 160, 171],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0],
+      "center_uncertain": [3, 4, 12, 13]
+    },
+    "7_te3": {
+      "frames": [3, 9, 15, 22, 28, 35, 41, 47, 54, 60, 66, 73, 79, 86, 92, 98],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "center_uncertain": []
+    },
+    "7_te5": {
+      "frames": [2, 7, 12, 17, 21, 26, 31, 36, 41, 46, 51, 56, 60, 65, 70, 75],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "center_uncertain": []
+    },
+    "2_te1": {
+      "frames": [2, 8, 14, 20, 26, 31, 37, 43, 49, 55, 61, 66, 72, 78, 84, 90],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "center_uncertain": []
+    },
+    "4_te1": {
+      "frames": [5, 16, 27, 37, 48, 59, 70, 81, 91, 102, 113, 124, 135, 145, 156, 167],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "center_uncertain": []
+    },
+    "4_te10": {
+      "frames": [7, 23, 38, 54, 70, 85, 101, 116, 132, 147, 163, 178, 194, 210, 225, 241],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "center_uncertain": []
+    },
+    "dvids946396": {
+      "frames": [45, 137, 228, 320, 411, 503, 594, 686, 777, 869, 960, 1052, 1143, 1235, 1326, 1418],
+      "person": [1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [6],
+      "center": [1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 1, 0],
+      "center_uncertain": [0, 6, 8]
+    },
+    "6_te4": {
+      "frames": [3, 9, 15, 21, 28, 34, 40, 46, 53, 59, 65, 71, 78, 84, 90, 96],
+      "person": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "uncertain": [],
+      "center": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "center_uncertain": []
+    }
+  },
+  "notes": [
+    "One visual review by a language-model agent of decoded full-frame contact sheets and selected native-resolution details, blind to detector outputs. No independent human adjudication.",
+    "At least one identifiable person visible anywhere in the frame, including seated machine operators and forklift drivers. Ignore unidentifiable fragments, photographs and reflections.",
+    "Sample i uses zero-based display index floor((2*i+1)*frame_count/32). Uncertain lists zero-based sample positions, not video frame indices.",
+    "In 3_te2, 3_te4, 3_te6, 3_te8 and 7_te1 the worker at the machine on the right is visible even when the center aisle is empty. In 7_te3 the driver is identifiable through the cabin window. In 7_te5 the right-side pedestrian is visible as the load passes, then the driver is visible.",
+    "In 2_te1, 4_te1 and 6_te4 workers remain near the machinery. In 4_te10 multiple people occupy the right aisle.",
+    "In dvids946396 the load occludes the driver at frames 594 and 686. At 594 a sliver of clothing may be visible but the operator cannot be identified in the single frame, so this sample is a borderline negative. The driver is discernible again at frame 777.",
+    "The subset has very few negatives. Metrics cannot establish reliable false-alarm rates.",
+    "The center label requires at least one identifiable person whose visible bounding box has its horizontal midpoint in [W/3,2W/3), or [640,1280) in these 1920-wide frames. Estimated visually using overlaid boundary lines. Include visible limbs, do not extrapolate hidden body parts or count the vehicle or load. Partial people count if identifiable.",
+    "center_uncertain lists sample positions where glare, occlusion, or proximity to a boundary makes identification or midpoint estimation difficult. These are best-effort binary labels, not measured boxes.",
+    "3_te6 samples 13\u201315 show an operator behind dark reflective glass entering from the left, estimated inside at 14 and 15. In 7_te1 samples 3 and 4 cabin pillars obscure part of the driver, and in 12 and 13 the driver moves across the left boundary, estimated inside through 12.",
+    "In dvids946396 the visible driver has an estimated midpoint just inside the left boundary at sample 0 and the right boundary at sample 8. Sample 6 is a borderline negative as above. At sample 14 the standing worker is inside.",
+    "The scarcity of negatives applies to person anywhere. The center label has many negatives but is clustered by scene. Neither label set is suitable for independent frame-level statistical inference."
+  ]
+}

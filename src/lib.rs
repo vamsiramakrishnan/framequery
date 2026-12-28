@@ -7,4 +7,5 @@ mod python;
 pub use index::{fingerprint, Builder, Change, Fingerprint, Index, Query, Rect};
 pub mod appearance;
 pub mod online;
+pub mod optimizer;
 pub mod pyramid;

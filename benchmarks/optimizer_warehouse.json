@@ -1,0 +1,156 @@
+{
+  "codec": "h264",
+  "width": 1920,
+  "height": 1080,
+  "sources": {
+    "aisle": {
+      "source": "https://data.mendeley.com/datasets/xjmtb22pff/1",
+      "license": "CC-BY-4.0",
+      "note": "Önal and Dandıl (2024), Video Dataset for Safe and Unsafe Behaviours, via Voxel51. Original clip. All clips are evaluation only."
+    },
+    "production": {
+      "source": "https://data.mendeley.com/datasets/xjmtb22pff/1",
+      "license": "CC-BY-4.0",
+      "note": "Önal and Dandıl (2024), Video Dataset for Safe and Unsafe Behaviours, via Voxel51. Original clip. All clips are evaluation only."
+    },
+    "logistics": {
+      "source": "https://www.dvidshub.net/video/946396/logistics-forklift-operations",
+      "license": "US public domain",
+      "note": "Amanda Rae Moreno, USACE Logistics Activity, Logistics Forklift Operations, DVIDS 946396, Memphis, Tennessee, 2024. See https://www.dvidshub.net/about/copyright for use conditions. The appearance of U.S. Department of War (DoW) visual information does not imply or constitute DoW endorsement."
+    }
+  },
+  "clips": [
+    {
+      "split": "aisle",
+      "frames": 275,
+      "avg_frame_rate": "25/1",
+      "video": {
+        "path": "3_te2.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/3_te2.mp4",
+        "bytes": 27570762,
+        "sha256": "99d7ad69638f0b4ebbf3b966f279386ceeadd4521f16ce81cc9b551ab0293c36"
+      }
+    },
+    {
+      "split": "aisle",
+      "frames": 150,
+      "avg_frame_rate": "25/1",
+      "video": {
+        "path": "3_te4.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/3_te4.mp4",
+        "bytes": 13717683,
+        "sha256": "03090cd39b9e0c683122ffcd2631343e2d55c0367ce391568a4f667d138a944f"
+      }
+    },
+    {
+      "split": "aisle",
+      "frames": 125,
+      "avg_frame_rate": "25/1",
+      "video": {
+        "path": "3_te6.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/3_te6.mp4",
+        "bytes": 11763310,
+        "sha256": "bffe666267621f97211aad41a1b539f35495411df179fe83ead6fe8107b3e053"
+      }
+    },
+    {
+      "split": "aisle",
+      "frames": 75,
+      "avg_frame_rate": "25/1",
+      "video": {
+        "path": "3_te8.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/3_te8.mp4",
+        "bytes": 7313545,
+        "sha256": "0f2dd18398bce85d48caa69fa2339129794110a82e83e060983860613be621ce"
+      }
+    },
+    {
+      "split": "aisle",
+      "frames": 177,
+      "avg_frame_rate": "2265600/91123",
+      "video": {
+        "path": "7_te1.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/7_te1.mp4",
+        "bytes": 4458655,
+        "sha256": "d99184fd5b7e3430bf31a31e3080a843e03dbdd4625828c81ffef97417a9a6b6"
+      }
+    },
+    {
+      "split": "aisle",
+      "frames": 102,
+      "avg_frame_rate": "511836/20269",
+      "video": {
+        "path": "7_te3.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/7_te3.mp4",
+        "bytes": 2440216,
+        "sha256": "3588957b805a3dc8b072a28508dc47cd63a7005e679dc9113fae42e68f4070ae"
+      }
+    },
+    {
+      "split": "aisle",
+      "frames": 78,
+      "avg_frame_rate": "998400/40307",
+      "video": {
+        "path": "7_te5.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/7_te5.mp4",
+        "bytes": 2621699,
+        "sha256": "37a357cf69ac970ee369831ad9c3b5245e56091c5a0466ed41b88d215584f6cc"
+      }
+    },
+    {
+      "split": "production",
+      "frames": 93,
+      "avg_frame_rate": "501/20",
+      "video": {
+        "path": "2_te1.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/2_te1.mp4",
+        "bytes": 7484362,
+        "sha256": "d415c9b21dc02d55daf352bfd0a3434fc59d5bef1d2647669f089f7374d91d6d"
+      }
+    },
+    {
+      "split": "production",
+      "frames": 173,
+      "avg_frame_rate": "25/1",
+      "video": {
+        "path": "4_te1.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/4_te1.mp4",
+        "bytes": 13209619,
+        "sha256": "11049609f60c52702b90541e6d50146f5ff56d951c9fbf748cd164accb21226a"
+      }
+    },
+    {
+      "split": "production",
+      "frames": 249,
+      "avg_frame_rate": "2483/100",
+      "video": {
+        "path": "4_te10.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/4_te10.mp4",
+        "bytes": 18819095,
+        "sha256": "582e9e09d6cb8b5428128b195766efeb690d1644d4f7d88cef6faf3e81ccdb46"
+      }
+    },
+    {
+      "split": "production",
+      "frames": 100,
+      "avg_frame_rate": "2499/100",
+      "video": {
+        "path": "6_te4.mp4",
+        "url": "https://huggingface.co/datasets/Voxel51/Safe_and_Unsafe_Behaviours/resolve/7369ff1830b5f6c00f7d7383eeeaa90704bfc5b5/data/6_te4.mp4",
+        "bytes": 6358610,
+        "sha256": "053f4513417dafe03a492e0407da17d2863e5a49bd23c26141ef47ed3222764e"
+      }
+    },
+    {
+      "split": "logistics",
+      "frames": 1464,
+      "avg_frame_rate": "60000/1001",
+      "video": {
+        "path": "dvids946396.mp4",
+        "url": "https://d34w7g4gy10iej.cloudfront.net/video/2412/DOD_110727079/DOD_110727079.mp4",
+        "bytes": 30698268,
+        "sha256": "9563a61c8b9bbf07177babfded87a52c714199fe4df99b6394892259dc6f4aa6"
+      }
+    }
+  ]
+}
