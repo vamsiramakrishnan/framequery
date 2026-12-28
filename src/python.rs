@@ -12,6 +12,9 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(resolve, m)?)?;
     m.add_class::<PyBuilder>()?;
     m.add_class::<PyIndex>()?;
+    m.add_class::<PyAppearance>()?;
+    m.add_class::<PyPyramid>()?;
+    m.add_class::<PyBounds>()?;
     crate::online::register(m)?;
     Ok(())
 }
@@ -145,4 +148,136 @@ fn resolve(
         Gather(ids) => ("indexed", Some(ids)),
         Snapshot(mask) => ("snapshot", mask),
     })
+}
+
+use pyo3::pybacked::PyBackedBytes;
+#[pyclass(name = "AppearanceIndex", frozen, module = "framequery._native")]
+struct PyAppearance(crate::appearance::AppearanceIndex<PyBackedBytes>);
+
+#[pymethods]
+impl PyAppearance {
+    #[new]
+    fn new(py: Python<'_>, pixels: PyBackedBytes, stride: usize) -> PyResult<Self> {
+        Ok(Self(
+            py.detach(move || crate::appearance::AppearanceIndex::new(pixels, stride))
+                .map_err(|e| PyValueError::new_err(e.to_string()))?,
+        ))
+    }
+
+    /// Return sorted (sum of absolute RGB differences, frame ID) pairs, and verification count.
+    #[pyo3(signature=(query, k=1, radius=0, *, scan=false))]
+    fn nearest(
+        &self,
+        py: Python<'_>,
+        query: usize,
+        k: usize,
+        radius: usize,
+        scan: bool,
+    ) -> PyResult<(Vec<(u32, usize)>, usize)> {
+        let result = py
+            .detach(|| {
+                if scan {
+                    self.0.scan(query, k, radius)
+                } else {
+                    self.0.nearest(query, k, radius)
+                }
+            })
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok((result.hits, result.verified))
+    }
+}
+
+#[pyclass(name = "PyramidIndex", frozen, module = "framequery._native")]
+struct PyPyramid(crate::pyramid::PyramidIndex<PyBackedBytes>);
+
+#[pymethods]
+impl PyPyramid {
+    #[new]
+    fn new(py: Python<'_>, pixels: PyBackedBytes, width: usize, height: usize) -> PyResult<Self> {
+        py.detach(move || crate::pyramid::PyramidIndex::new(pixels, width, height))
+            .map(Self)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+    #[getter]
+    fn index_bytes(&self) -> usize {
+        self.0.index_bytes()
+    }
+
+    /// Sorted (RGB distance, display index) pairs and count of pixel checks.
+    #[pyo3(signature=(query, k=1, radius=0, *, scan=false))]
+    fn nearest(
+        &self,
+        py: Python<'_>,
+        query: usize,
+        k: usize,
+        radius: usize,
+        scan: bool,
+    ) -> PyResult<(Vec<(u32, usize)>, usize)> {
+        let result = py
+            .detach(|| {
+                if scan {
+                    self.0.scan(query, k, radius)
+                } else {
+                    self.0.nearest(query, k, radius)
+                }
+            })
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok((result.hits, result.verified))
+    }
+}
+
+#[pyclass(name = "PyramidBounds", frozen, module = "framequery._native")]
+struct PyBounds(crate::pyramid::PyramidBounds);
+
+#[pymethods]
+impl PyBounds {
+    #[staticmethod]
+    fn encode(py: Python<'_>, pixels: &[u8], width: usize, height: usize) -> PyResult<Vec<u8>> {
+        py.detach(|| crate::pyramid::PyramidBounds::encode(pixels, width, height))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    #[new]
+    fn new(py: Python<'_>, encoded: &[u8], width: usize, height: usize) -> PyResult<Self> {
+        py.detach(|| crate::pyramid::PyramidBounds::new(encoded, width, height))
+            .map(Self)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    #[getter]
+    fn index_bytes(&self) -> usize {
+        self.0.index_bytes()
+    }
+
+    /// Sorted (lower bound, frame ID) pairs strictly below (limit, tie_id).
+    fn candidates(
+        &self,
+        py: Python<'_>,
+        query: usize,
+        radius: usize,
+        limit: u32,
+        tie_id: usize,
+    ) -> PyResult<Vec<(u32, usize)>> {
+        py.detach(|| self.0.candidates(query, radius, (limit, tie_id)))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(pixels, stride, horizon, skip=0))]
+    fn band(
+        py: Python<'_>,
+        pixels: &[u8],
+        stride: usize,
+        horizon: usize,
+        skip: usize,
+    ) -> PyResult<Vec<u8>> {
+        py.detach(|| crate::pyramid::PyramidBounds::band(pixels, stride, horizon, skip))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    #[staticmethod]
+    fn distances(py: Python<'_>, query: &[u8], pixels: &[u8]) -> PyResult<Vec<u32>> {
+        py.detach(|| crate::pyramid::PyramidBounds::distances(query, pixels))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
 }

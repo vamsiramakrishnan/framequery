@@ -12,3 +12,5 @@ __pycache__/
 *.fqi
 *.arrow
 .maturin/
+*.fqrgb
+*.fqbounds
