@@ -701,3 +701,59 @@ def test_a_faint_flash_inside_a_fade_is_shown(tmp_path, videos):
     body = videos.overview(paint(tmp_path / "a.mp4", levels, rate=30))
     assert [c["time_s"] for c in body["changes"] if c["until_s"] < 2.6] == [2.5]
     assert len(body["changes"]) == 2
+
+
+@pytest.mark.parametrize("hold", [20, 60, 98, 200])
+@pytest.mark.parametrize("noise", [0, 3])
+def test_pages_between_gentle_fades_are_still(tmp_path, videos, hold, noise):
+    """The ends of a fade have no visible step, like a drift, but the page is held."""
+    random, levels = np.random.default_rng(1), [60] * 60
+    for goal in (200, 90, 220, 50):
+        levels += np.linspace(levels[-1], goal, 21)[1:].tolist() + [goal] * hold
+
+    def draw(level):
+        def page(picture):
+            grain = random.normal(0, noise, picture.shape)
+            picture[:] = (level + grain).round().clip(0, 255)
+
+        return page
+
+    path = paint(tmp_path / "a.mp4", [draw(v) for v in levels], rate=20)
+    body = videos.overview(path)
+    assert body["moving"] == []
+    starts = [3 + n * (1 + hold / 20) for n in range(4)]
+    assert len(body["changes"]) == 4 and len(body["still"]) == 5
+    for change, start in zip(body["changes"], starts, strict=True):
+        assert start <= change["time_s"] <= start + 0.25
+        assert start + 0.75 <= change["until_s"] <= start + 1
+
+
+@pytest.mark.parametrize("seconds", [50, 120])
+def test_very_slow_drift_is_one_movement(tmp_path, videos, seconds):
+    path = paint(tmp_path / "a.mp4", fade(0, seconds * 5, 60, 160, seconds * 5), rate=5)
+    body = videos.overview(path)
+    assert body["changes"] == [] and len(body["still"]) == 2
+    ((a, b),) = body["moving"]
+    assert a <= seconds / 7 and b >= seconds * 6 / 7
+
+
+def test_a_movement_is_at_least_as_large_as_the_cut_in_it(tmp_path, videos):
+    """A panel slides over the left half, then jumps to the right half."""
+
+    def draw(n):
+        def page(picture):
+            picture[:] = 230
+            if n < 50:
+                picture[:, : min(32, 2 * max(0, n - 29))] = 30
+            else:
+                picture[:, 32 + 2 * min(16, n - 50) :] = 30
+
+        return page
+
+    body = videos.overview(
+        paint(tmp_path / "a.mp4", [draw(n) for n in range(96)], rate=30)
+    )
+    spans = {c["time_s"]: c for c in body["changes"]}
+    cut, movement = spans[1.666667], spans[1]
+    assert cut["area"] == 1 and "until_s" not in cut
+    assert movement["until_s"] > 2 and movement["area"] == 1

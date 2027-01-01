@@ -81,7 +81,7 @@ with LocalVideos(["recordings"]) as videos:
 |---|---|
 | `changes` | Up to 20 moments that stand out from the motion around them, with the share of the picture that changed. `until_s` marks the end of a longer change: a flash, an animation, or any movement of up to 3 seconds. A cut inside such a movement has its own entry. The largest are kept, and `changes_omitted` counts the rest. |
 | `moving` | Up to 20 stretches of more than 3 seconds in which the picture kept changing, such as camera motion, a playing video or slowly changing light. `moving_omitted` counts the rest. |
-| `still` | Up to 20 stretches of at least half a second that keep matching their first frame. Very low frame rates need longer, up to 2 seconds. The longest are kept, and `still_omitted` counts the rest. |
+| `still` | Up to 20 stretches of at least half a second that keep matching their first frame. Very low frame rates need longer, up to 2 seconds. A shorter range is listed if nothing in it changed. The longest are kept, and `still_omitted` counts the rest. |
 | `activity` | For each of 20 equal slices, the largest change from the picture shown as the slice began. `null` means that nothing in the slice was read. |
 | `tiles`, `sheet` | Up to 12 pictures by default, and at most 20, chosen to look different from each other and shown in time order. `more_distinct` says whether other distinct pictures were left out. |
 | `examined` | How many frames were read, and whether that was every frame. |
@@ -91,8 +91,8 @@ with LocalVideos(["recordings"]) as videos:
 - **Long ranges are sampled.** One call reads up to about five billion pixels, or 2,400 frames at 1080p. A longer range uses up to 240 key frames. Every difference between two sampled pictures is then a change, which lies after `after_s` and by `time_s`. `largest_gap_s` gives the longest unread stretch, and `still` and `moving` are left out. Repeat the call from `after_s` to `time_s` to read every frame. If key frames are too few or end too early, the call reads from the start and returns `stopped_at_s`. Continue from that time.
 - **Few key frames make late ranges slow.** A decoder must start at the key frame before the range, and it does so once for the scan and once for the tiles. Those frames are not part of the limit above. Re-encode such a file with regular key frames before repeated use.
 - **An empty answer has limits.** When every frame was read, `changes` and `moving` are both empty only if no visible difference was found. Frames are compared as color thumbnails 64 cells on the longer side, so most changes below about 0.4% of the picture do not count, such as a few typed letters, a moving pointer or a small icon. Faint color differences do not count either. Heavy camera noise can add entries of about that size.
-- **Gradual changes have rough times.** A fade is listed once it becomes visible, which can be later than its first frame. Slow drift can be listed about a second late.
-- **Motion can hide a change.** A dialog that appears beside a playing video may only be part of a `moving` stretch. It can still appear in the tiles.
+- **Gradual changes have rough times.** A fade is listed once it becomes visible, which can be later than its first frame. Slow drift is listed only once enough has built up, and a small one can then look like a single change. In heavily compressed recordings, a cut can be listed a fraction of a second early.
+- **Motion can hide a change.** A dialog that appears beside a playing video may only be part of a `moving` stretch. At 3 frames per second or less, so may a cut. Either can still appear in the tiles.
 - **A change is not an explanation.** Use `look` at the reported times to see what happened.
 
 On a shared 4-core CPU, overviews of two 10-second 1080p warehouse clips took about 2.5 s each. A synthetic 10-minute 1080p file read by key frames took 2.8 s, and a synthetic 720p file with a single key frame took 17.8 s. These are single runs.

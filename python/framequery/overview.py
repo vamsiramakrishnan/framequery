@@ -35,7 +35,6 @@ _HOLD_US = 250_000  # A frame shown longer than this is a pause, not slow motion
 _MERGE_US = 250_000
 _STILL_US = 500_000
 _MOVE_US = 3_000_000  # A longer movement is listed apart from the changes.
-_DRIFT_US = 5_000_000  # Pauses in a slow drift are shorter than this.
 # A frame is a repeat if its mean color difference, of 255, is below the first
 # number, or below the second as a share of the larger steps nearby.
 _REPEAT = 0.05, 0.3
@@ -203,6 +202,22 @@ def _breaks(thumbs, area, levels):
     return found, shares
 
 
+def _drifts(thumbs, levels):
+    """Whether the picture keeps changing slowly, rather than being held.
+
+    Averages hide noise and the faint ends of a fade next to a held picture.
+    """
+    third = len(thumbs) // 3
+    if not third:
+        return False
+    ends = []
+    for a in (0, len(thumbs) - third):
+        picks = np.linspace(a, a + third - 1, min(third, 64)).astype(int)
+        ends.append(thumbs[picks].mean(0))
+    difference = np.abs(ends[1] - ends[0]).max(-1)
+    return (difference >= levels / 3).mean() >= _AREA
+
+
 def _partition(thumbs, area, times, levels):
     """Split the frames into still stretches and movements between them.
 
@@ -222,11 +237,10 @@ def _partition(thumbs, area, times, levels):
             else:
                 moves.append([a, a, found[k - 1], shares[k]])
         length = times[b] - times[a]
-        # Between two breaks without a visible step, the picture is drifting.
         drifting = (
             0 < k < len(found) - 1
             and max(area[a], area[b]) < _AREA
-            and length <= _DRIFT_US
+            and _drifts(thumbs[a:b], levels)
         )
         if len(found) == 1 or (length >= need and not drifting):
             still.append((a, b))
@@ -253,6 +267,8 @@ def _combine(events, moves, times, strength):
             least = min(_ABRUPT[0] * usual, _ABRUPT[1] * steps.sum())
             inside = [e for e in inside if e[3] >= least]
         changes += [e[:3] for e in inside]
+        # Steps are measured from other pictures, so one can be larger.
+        share = max([share, *(e[2] for e in inside)])
         if not (inside and inside[0][0] <= a and b <= inside[-1][1]):
             (changes if short else moving).append((a, b, share))
     return sorted(changes), moving
