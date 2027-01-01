@@ -430,6 +430,10 @@ class Investigator:
                     f"Frame {missing[-1]} is out of range. {s.source_id} has "
                     f"{len(decoder)} frames, numbered 0 to {len(decoder) - 1}"
                 )
+            end = decoder.metadata.end_stream_seconds
+            if by_time and end is not None and origin + missing[-1] / 1e6 >= end:
+                # The decoder is healthy. Do not let it fail and be reopened.
+                raise RequestError("No presentation interval covers requested time")
             for batch, _ in plan_batches([missing], self._batch):
                 try:
                     if by_time:

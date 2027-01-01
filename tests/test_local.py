@@ -320,8 +320,21 @@ def test_avi_with_reordered_frames_is_refused(tmp_path, videos, codec, gop):
             rows = videos.look(path, frames=part)["frames"]
             assert [bar(r) for r in rows] == list(part)
     else:
-        with pytest.raises(RequestError, match="AVI"):
+        # Copying the stream to MP4 would keep the wrong times.
+        with pytest.raises(RequestError, match="AVI.*Re-encode.*not -c copy"):
             videos.look(path, frames=[3])
+
+
+@pytest.mark.parametrize("codec", ["libx264", "mpeg4", "mjpeg"])
+def test_avi_with_dropped_frames_keeps_its_times(tmp_path, videos, codec):
+    source = bars(tmp_path / "full.mkv", "-c:v", "ffv1")
+    path = tmp_path / "a.avi"
+    drop = ["-vf", "select='not(eq(n,3)+eq(n,8))'", "-fps_mode", "vfr"]
+    ffmpeg("-i", source, *drop, "-c:v", codec, "-bf", 0, path)
+    shown = [0, 1, 2, 2, 4, 5, 6, 7, 7, 9, 10, 11]
+    for part in (range(7), range(7, 12)):
+        rows = videos.look(path, times_s=[i / 10 + 0.05 for i in part])["frames"]
+        assert [bar(r) for r in rows] == [shown[i] for i in part]
 
 
 def test_first_picture_must_be_at_the_start(tmp_path, videos, monkeypatch):
@@ -394,6 +407,9 @@ def test_playlist_cannot_pose_as_a_container(tmp_path, videos):
     for kind in (b"free", b"skip", b"wide", b"mdat", b"moov", b"ftyp"):
         assert not _container(b"<!--" + kind + b"--><MPD ")
         assert _container(b"\0\0\0\x08" + kind + b"\0" * 8)
+    # Older QuickTime files start with picture data of any size.
+    assert _container(b"\x01\x11\x2b\xdbmdat" + b"\0" * 8)
+    assert not _container(b"\n\t <free--><MPD ")
     (tmp_path / "a.mp4").write_bytes(b"<!--free--><MPD></MPD>")
     with pytest.raises(RequestError, match="not a supported video"):
         videos.open("a.mp4")

@@ -16,18 +16,20 @@ from .errors import RequestError
 from .index import file_token
 from .investigate import Investigator
 
+_TEXT = frozenset(b"\t\n\r" + bytes(range(0x20, 0x7F)))
+
 
 def _container(head):
     """Recognize supported files by content.
 
     FFmpeg also accepts playlists, which can name other files and addresses, so
-    only binary containers pass. An MP4 box starts with its size. The sizes seen
-    at the start of a file contain a zero byte, which a text playlist cannot.
+    only binary containers pass. An MP4 box starts with a 32-bit size. Refuse one
+    made only of text, such as "<!--", which can open an XML manifest.
     """
     return (
         (
             head[4:8] in {b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"}
-            and 0 in head[:4]
+            and not _TEXT.issuperset(head[:4])
         )
         or head[:4] == b"\x1aE\xdf\xa3"
         or (head[:4] == b"RIFF" and head[8:12] == b"AVI ")
@@ -47,15 +49,19 @@ def _scan(path):
         stream = container.streams.best("video")
         if stream is None:
             raise RequestError(f"{path} has no video stream")
-        if container.format.name == "avi" and stream.codec_context.has_b_frames:
+        avi = container.format.name == "avi"
+        if avi and stream.codec_context.has_b_frames:
             raise RequestError(
                 f"{path} is an AVI with reordered frames and no reliable times. "
-                "Convert it to MP4 with ffmpeg"
+                "Re-encode it to MP4 with ffmpeg, not -c copy, which keeps the "
+                "wrong times"
             )
         base = stream.time_base
         # The final packet of a demux is an empty flush marker.
+        # AVI stores decode times only. Without reordering they are the display
+        # times, whereas presentation times derived for H.264 can be a frame late.
         stamps = [
-            packet.pts
+            packet.dts if avi else packet.pts
             for packet in container.demux(stream)
             if not packet.is_discard and (packet.size or packet.pts is not None)
         ]

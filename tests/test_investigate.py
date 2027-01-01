@@ -704,3 +704,15 @@ def test_pictures_across_cameras_and_recordings(corpus, recording):
             assert all(png(r).size == size for r in rows)
         assert png(native[0]["side"][0]).tobytes() == expected
         asyncio.run(exercise(agent))
+
+
+def test_time_past_the_video_keeps_the_decoder(tmp_path, recording):
+    catalog = Corpus(tmp_path / "long")
+    catalog.publish([replace(recording, end_us=END + 5_000_000)])
+    with Investigator(catalog, **SCOPE) as agent:
+        agent.at_times([START])
+        for late in (END, END + 1_000_000):
+            with pytest.raises(RequestError, match="No presentation interval"):
+                agent.at_times([late])
+        agent.at_times([START + 100_000])
+        assert agent.stats["opened"] == 1
