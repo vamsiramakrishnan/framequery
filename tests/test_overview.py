@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+from itertools import pairwise
 
 import numpy as np
 import pytest
@@ -188,10 +189,10 @@ def test_range_limits_everything(tmp_path, videos):
     body = videos.overview(path, start_s=4.05, end_s=6)
     assert body["range_s"] == [4.05, 6]
     # Frame 40 is on screen at the start.
-    assert body["examined"] == {"frames": 20, "of": 20, "every_frame": True}
+    assert body["examined"] == {"frames": 21, "of": 21, "every_frame": True}
     assert [c["time_s"] for c in body["changes"]] == [5]
     assert body["still"] == [[4.05, 5], [5, 6]]
-    assert all(40 <= t["frame"] < 60 for t in body["tiles"])
+    assert all(40 <= t["frame"] <= 60 for t in body["tiles"])
     for args in (
         {"start_s": -1},
         {"start_s": 9},
@@ -224,13 +225,17 @@ def test_long_video_samples_key_frames_and_says_so(tmp_path, videos, monkeypatch
     for change, true in zip(body["changes"], (3, 5), strict=True):
         assert change["after_s"] < true <= change["time_s"]
     first = body["changes"][0]
-    close = videos.overview(path, start_s=first["after_s"], end_s=first["time_s"] + 0.1)
+    close = videos.overview(path, start_s=first["after_s"], end_s=first["time_s"])
     assert close["examined"]["every_frame"] is True
     assert [c["time_s"] for c in close["changes"]] == [3]
 
 
-def test_few_key_frames_stop_early_and_continue(tmp_path, videos, monkeypatch):
-    monkeypatch.setattr(overview, "SCAN_PIXELS", 640 * 360 * 40)
+@pytest.mark.parametrize("frames, expected", [(40, 3), (30, 4)])
+def test_few_key_frames_stop_early_and_continue(
+    tmp_path, videos, monkeypatch, frames, expected
+):
+    """With 30 frames per call, the first change falls just after the first stop."""
+    monkeypatch.setattr(overview, "SCAN_PIXELS", 640 * 360 * frames)
     path = app(tmp_path / "a.mp4", *X264, 2, "-g", 1000, "-sc_threshold", 0)
     found, start, calls = [], 0, 0
     while start is not None:
@@ -239,7 +244,7 @@ def test_few_key_frames_stop_early_and_continue(tmp_path, videos, monkeypatch):
         assert body["examined"]["every_frame"] is ("stopped_at_s" not in body)
         start = body.get("stopped_at_s")
         calls += 1
-    assert found == [3, 5, 7] and calls == 3
+    assert found == [3, 5, 7] and calls == expected
 
 
 def test_shapes_and_single_frames(tmp_path, videos):
@@ -307,3 +312,220 @@ def test_overview_over_stdio(tmp_path):
             assert bad.isError and "9.0" in bad.content[0].text
 
     asyncio.run(asyncio.wait_for(exercise(), 90))
+
+
+def paint(path, colors, *args, rate=10, size=(64, 48)):
+    """Encode one picture per entry: a color, or a function that draws an array."""
+    raw = path.with_suffix(".raw")
+    with raw.open("wb") as f:
+        for color in colors:
+            picture = np.zeros((size[1], size[0], 3), np.uint8)
+            if callable(color):
+                color(picture)
+            else:
+                picture[:] = color
+            f.write(picture.tobytes())
+    shape = ("-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}")
+    lossless = ("-c:v", "libx264rgb", "-qp", 0, "-preset", "ultrafast")
+    ffmpeg(*shape, "-r", rate, "-i", raw, *(args or lossless), path)
+    return path
+
+
+def gray(level):
+    return (level,) * 3
+
+
+def pages(count):
+    """Colors that all differ clearly from each other."""
+    return [
+        (40 + n * 67 % 200, 30 + n * 41 % 210, 20 + n * 97 % 220) for n in range(count)
+    ]
+
+
+def sparse(monkeypatch, size, frames):
+    monkeypatch.setattr(overview, "SCAN_PIXELS", size[0] * size[1] * frames)
+
+
+def test_following_a_change_finds_it_on_the_last_frame(tmp_path, videos, monkeypatch):
+    """Encoders put key frames on cuts, so time_s is often the change itself."""
+    keys = ("-force_key_frames", "expr:eq(mod(n,20),0)", "-g", 1000, *X264, 0)
+    colors = [gray(40)] * 100 + [gray(200)] * 100
+    path = paint(tmp_path / "a.mp4", colors, *keys)
+    sparse(monkeypatch, (64, 48), 50)
+    (change,) = videos.overview(path)["changes"]
+    assert (change["after_s"], change["time_s"]) == (8, 10)
+    close = videos.overview(path, start_s=8, end_s=10)
+    assert [c["time_s"] for c in close["changes"]] == [10]
+    assert close["still"] == [[8, 10]]
+    assert close["activity"]["change"][-1] == 1
+    # Ranges that share an end leave nothing out.
+    found = [videos.overview(path, start_s=a, end_s=b) for a, b in ((7, 10), (10, 13))]
+    assert [len(body["changes"]) for body in found] == [1, 0]
+
+
+def test_slideshow_by_key_frames_lists_changes(tmp_path, videos, monkeypatch):
+    colors = [c for c in pages(30) for _ in range(20)]
+    keys = ("-force_key_frames", "expr:eq(mod(n,20),0)", "-g", 1000, *X264, 0)
+    path = paint(tmp_path / "a.mp4", colors, *keys)
+    sparse(monkeypatch, (64, 48), 100)
+    body = videos.overview(path)
+    assert body["examined"]["every_frame"] is False
+    assert len(body["changes"]) == 20 and body["changes_omitted"] == 9
+
+
+def test_unread_time_has_no_activity(tmp_path, videos, monkeypatch):
+    times = "+".join(f"eq(n,{n})" for n in (0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 290))
+    keys = ("-force_key_frames", f"expr:{times}", "-g", 1000, *X264, 0)
+    path = paint(tmp_path / "a.mp4", [gray(90)] * 300, *keys)
+    sparse(monkeypatch, (64, 48), 100)
+    body = videos.overview(path)
+    assert body["examined"]["largest_gap_s"] == 20
+    activity = body["activity"]["change"]
+    assert activity[7:19] == [None] * 12 and activity[0] == 0 == activity[19]
+
+
+def test_still_never_covers_a_change(tmp_path, videos):
+    colors = [gray(v) for v in (100, 108, 92) for _ in range(20)]
+    body = videos.overview(paint(tmp_path / "a.mp4", colors))
+    assert [c["time_s"] for c in body["changes"]] == [4]
+    assert body["still"] == [[0, 4], [4, 6]]
+
+
+@pytest.mark.parametrize("frames", [6, 12, 30, 60, 120])
+def test_interface_animations_are_changes(tmp_path, videos, frames):
+    """A drawer slides over half the page at 60 fps, starting after one second."""
+
+    def drawer(n):
+        def draw(picture):
+            picture[:] = 240
+            share = min(1, max(0, (n - 59) / frames))
+            picture[:, round(160 - 80 * share) :] = (40, 40, 90)
+
+        return draw
+
+    colors = [drawer(n) for n in range(60 + frames + 60)]
+    body = videos.overview(paint(tmp_path / "a.mp4", colors, rate=60, size=(160, 90)))
+    (change,) = body["changes"]
+    assert change["time_s"] == pytest.approx(1, abs=0.04)
+    assert change["until_s"] == pytest.approx(1 + frames / 60, abs=0.06)
+
+
+def test_held_pictures_count_as_still_surroundings(tmp_path, videos):
+    """A screen recorder writes a frame only when something changes."""
+    full = paint(
+        tmp_path / "full.mkv", [gray(40)] * 20 + [gray(200)] * 4 + [gray(90)] * 20
+    )
+    path = tmp_path / "a.mkv"
+    keep = "select='eq(n,0)+eq(n,20)+eq(n,24)+eq(n,43)'"
+    ffmpeg("-i", full, "-vf", keep, "-fps_mode", "vfr", "-c:v", "ffv1", path)
+    assert [c["time_s"] for c in videos.overview(path)["changes"]] == [2, 2.4]
+
+
+def test_shared_timestamps_have_no_frame_number(tmp_path, videos, monkeypatch):
+    path = paint(tmp_path / "a.mp4", [gray(40)] * 5 + [gray(200)] * 5)
+    videos.open(path)
+    (video,) = videos._videos.values()
+    real = overview.Reader.read
+
+    def read(self, ids, *args, **options):
+        # The decoder returns either of two frames with one timestamp.
+        self._times = [n * 100_000 for n in range(10)]
+        return real(self, ids, *args, **options)
+
+    monkeypatch.setattr(overview.Reader, "read", read)
+    video.times_us[6] = video.times_us[5]
+    body = videos.overview(path)
+    assert [(c["time_s"], c["frame"]) for c in body["changes"]] == [(0.5, None)]
+    assert [(t["time_s"], t["frame"]) for t in body["tiles"]] == [(0, 0), (0.5, None)]
+
+
+def test_caps_keep_the_largest_and_count_the_rest(tmp_path, videos):
+    """Change n paints 2n more rows, and the pause after it grows too."""
+    colors = []
+    for n in range(26):
+
+        def draw(picture, n=n):
+            picture[: 2 * n + 2] = 255 if n % 2 else 120
+
+        colors += [draw] * (6 + n)
+    body = videos.overview(paint(tmp_path / "a.mp4", colors, size=(64, 54)))
+    starts = [sum(6 + k for k in range(n)) / 10 for n in range(27)]
+    assert [c["time_s"] for c in body["changes"]] == starts[6:26]
+    assert body["changes_omitted"] == 5
+    assert body["still"] == [[a, b] for a, b in pairwise(starts[6:])]
+    assert body["still_omitted"] == 6
+
+
+def test_changes_after_many_frames(tmp_path, videos):
+    colors = [gray(40)] * 550 + [gray(200)] * 550 + [gray(90)] * 50
+    body = videos.overview(paint(tmp_path / "a.mp4", colors, rate=50))
+    assert [c["frame"] for c in body["changes"]] == [550, 1100]
+    assert body["still"] == [[0, 11], [11, 22], [22, 23]]
+
+
+def test_one_color_channel_is_enough(tmp_path, videos):
+    colors = [(60, 60, 60)] * 10 + [(60, 60, 80)] * 10
+    body = videos.overview(paint(tmp_path / "a.mp4", colors))
+    assert [c["time_s"] for c in body["changes"]] == [1]
+
+
+def test_choice_of_frames_stays_within_the_budget():
+    choose, pixels = overview.choose, 1920 * 1080
+    limit = overview.SCAN_PIXELS // pixels
+    assert choose(5, 5 + limit, pixels, []) == (list(range(5, 5 + limit)), True)
+    # Tiny pictures are limited by memory.
+    assert len(choose(0, 10**6, 1, [])[0]) == overview.MAX_FRAMES
+    # Too few key frames: read a complete first part.
+    long = 100_000
+    few = list(range(0, long, long // overview.MIN_KEYS))
+    assert choose(0, long, pixels, few[:-1])[1] is True
+    enough = [*few, long - 10]
+    assert choose(0, long, pixels, enough) == ([*enough, long - 1], False)
+    # Many: spread them, and keep both ends.
+    ids, consecutive = choose(0, long, pixels, list(range(0, long, 50)))
+    assert not consecutive and len(ids) == overview.MAX_KEYS + 2
+    assert ids[0] == 0 and ids[-1] == long - 1
+    # Large pictures allow fewer.
+    ids, _ = choose(0, long, 7680 * 4320, list(range(0, long, 50)))
+    assert len(ids) <= overview.SCAN_PIXELS // (7680 * 4320)
+    # Reaching the last frame would decode everything after the last key frame.
+    early = list(range(0, 1200, 100))
+    assert choose(0, long, pixels, early) == (list(range(limit)), True)
+
+
+def test_decoded_times_must_match_the_index(tmp_path, videos):
+    path = clip(tmp_path / "a.mp4", *X264, 2)
+    videos.open(path)
+    (video,) = videos._videos.values()
+    good = list(video.times_us)
+    assert list(overview.Reader(path, good).read([0, 1, 2], (8, 8)))
+    shifted = [t + 50_000 for t in good]
+    with pytest.raises(RequestError, match="Cannot decode"):
+        list(overview.Reader(path, shifted).read([0, 1, 2], (8, 8)))
+
+
+def test_sheet_of_narrow_video_fits(tmp_path, videos):
+    path = paint(tmp_path / "a.mp4", pages(20), size=(16, 1024))
+    body = videos.overview(path, tiles=20)
+    picture = sheet(body)
+    assert len(body["tiles"]) == 20
+    assert picture.width <= overview.SHEET[0] and picture.height <= overview.SHEET[1]
+
+
+def test_small_change_in_noise_is_listed(tmp_path, videos):
+    """Two still stretches that meet at a visible step have a change between them."""
+    random = np.random.default_rng(0)
+
+    def noisy(box):
+        def draw(picture):
+            picture[:] = random.normal(120, 45, picture.shape).clip(0, 255)
+            if box:
+                part = picture[100:170, 100:170]
+                part[:] = (part.astype(int) + 40).clip(0, 255)
+
+        return draw
+
+    colors = [noisy(n >= 20) for n in range(40)]
+    body = videos.overview(paint(tmp_path / "a.mp4", colors, size=(640, 360)))
+    assert body["still"] == [[0, 2], [2, 4]]
+    assert [c["time_s"] for c in body["changes"]] == [2]

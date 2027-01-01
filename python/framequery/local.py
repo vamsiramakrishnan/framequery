@@ -306,8 +306,9 @@ class LocalVideos:
     def overview(self, path, *, start_s=None, end_s=None, tiles=12):
         """Summarize a file or a time range: changes, still stretches and a contact sheet.
 
-        Each call decodes a bounded amount. examined says whether every frame was
-        read. A long range may use key frames only, or end early at stopped_at_s.
+        The range includes the picture shown at end_s. Each call reads a limited
+        number of frames, and examined says whether that was all of them. A long
+        range may use key frames only, or end early at stopped_at_s.
         """
         from . import overview
 

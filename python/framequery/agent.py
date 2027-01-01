@@ -105,12 +105,14 @@ def create_local_server(videos):
         tiles: int = 12,
     ):
         """Summarize a video, or a range of it, with one contact sheet of distinct pictures.
-        changes lists moments that stand out, with the share of the picture that changed.
-        still lists stretches with no visible change. Tiles are numbered, with times.
-        Check examined. If every_frame is false, brief events may be missing: a change lies
-        between after_s and time_s, so repeat with that range. If stopped_at_s is present,
-        nothing later was read, so continue with start_s at that time. Very small changes,
-        such as a few typed letters, are never listed.
+        changes lists moments that stand out from the motion around them, with the share of
+        the picture that changed. until_s ends a longer one, such as a fade. still lists
+        stretches with no visible change. Tiles are numbered, with times.
+        Check examined. If every_frame is false, brief events may be missing: each change lies
+        after after_s and by time_s, so repeat with that range. If stopped_at_s is present,
+        nothing later was read, so continue with start_s at that time. Changes are relative to
+        the picture at start_s. Small ones, such as a few typed letters, are often not listed,
+        nor is one beside constant motion, such as a playing video: check the tiles.
         """
         body = _serve(videos.overview, path, start_s=start_s, end_s=end_s, tiles=tiles)
         name, count = Path(body["path"]).name, len(body["tiles"])
