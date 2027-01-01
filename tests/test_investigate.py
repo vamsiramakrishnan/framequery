@@ -668,3 +668,39 @@ def test_track_errors_do_not_reveal_hidden_recordings(corpus, tmp_path):
 
     with Investigator(corpus, **SCOPE, tracks=tracks) as agent:
         asyncio.run(exercise(agent))
+
+
+def test_pictures_across_cameras_and_recordings(corpus, recording):
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    corpus.publish(
+        [
+            replace(recording, source_id="second", camera="side"),
+            replace(recording, source_id="later", start_us=END, end_us=2 * END - START),
+        ]
+    )
+    times = [START + 300_000, END + 300_000]
+    reference = VideoDecoder(recording.uri, num_ffmpeg_threads=2).get_frames_at([3])
+    expected = reference.data[0].permute(1, 2, 0).contiguous().numpy().tobytes()
+
+    async def exercise(agent):
+        async with create_connected_server_and_client_session(
+            create_server(agent)
+        ) as client:
+            result = await client.call_tool(
+                "views_at", {"times_us": times[:1], "images": True}
+            )
+            assert not result.isError, result.content[0].text
+            (views,) = json.loads(result.content[0].text)["views"]
+            assert views["dock"][0]["image"]["width"] == 96
+            assert views["side"][0]["image"]["width"] == 96
+
+    with Investigator(corpus, site="warehouse", cameras=["dock", "side"]) as agent:
+        native = agent.at_times(times, images=True)
+        small = agent.at_times(times, images=True, crop=(0, 0, 64, 64), max_side=32)
+        for views, size in ((native, (96, 64)), (small, (32, 32))):
+            rows = [views[0]["dock"][0], views[0]["side"][0], views[1]["dock"][0]]
+            assert [r["source_id"] for r in rows] == ["visible", "second", "later"]
+            assert all(png(r).size == size for r in rows)
+        assert png(native[0]["side"][0]).tobytes() == expected
+        asyncio.run(exercise(agent))

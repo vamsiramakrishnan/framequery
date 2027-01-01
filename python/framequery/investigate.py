@@ -376,8 +376,8 @@ class Investigator:
                 views = self._inspect(
                     s, offsets, s.start_us, s.end_us, detect, images, view, by_time=True
                 )
-                for j, view in zip(positions, views, strict=True):
-                    results[j][s.camera].append(view)
+                for j, row in zip(positions, views, strict=True):
+                    results[j][s.camera].append(row)
         return results
 
     def _inspect(
