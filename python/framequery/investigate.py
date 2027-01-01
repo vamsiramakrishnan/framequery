@@ -139,6 +139,8 @@ class Investigator:
         )
         self._executor, self._max_sources = executor, max_sources
         self._readers = OrderedDict()
+        # File tokens whose digest the owner of this instance already checked.
+        self._verified = {}
         self._lock = RLock()
         self._counts = {"decoded": 0, "inferred": 0, "reused": 0, "opened": 0}
         self._model = (
@@ -252,7 +254,10 @@ class Investigator:
                 if mapping.uri != s.uri or mapping.generation != s.generation:
                     raise ValueError("Frame map is for a different object version")
                 stream = mapping.reader(ids, credentials=self._credentials)
-        elif bytes(fingerprint(Path(s.uri))).hex() != s.generation:
+        elif (
+            self._verified.get(s) != token
+            and bytes(fingerprint(Path(s.uri))).hex() != s.generation
+        ):
             raise ValueError("Local content differs from catalog generation")
         try:
             decoder = VideoDecoder(
@@ -426,12 +431,19 @@ class Investigator:
                     f"{len(decoder)} frames, numbered 0 to {len(decoder) - 1}"
                 )
             for batch, _ in plan_batches([missing], self._batch):
-                if by_time:
-                    fb = decoder.get_frames_played_at([origin + i / 1e6 for i in batch])
-                elif batch[-1] - batch[0] + 1 == len(batch):
-                    fb = decoder.get_frames_in_range(batch[0], batch[-1] + 1)
-                else:
-                    fb = decoder.get_frames_at(batch)
+                try:
+                    if by_time:
+                        fb = decoder.get_frames_played_at(
+                            [origin + i / 1e6 for i in batch]
+                        )
+                    elif batch[-1] - batch[0] + 1 == len(batch):
+                        fb = decoder.get_frames_in_range(batch[0], batch[-1] + 1)
+                    else:
+                        fb = decoder.get_frames_at(batch)
+                except RuntimeError:
+                    # A failed decoder can return a later frame on the next call.
+                    self._drop(s)
+                    raise
                 self._counts["decoded"] += len(batch)
                 for i, image, pts, duration in zip(
                     batch,

@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 from framequery import LocalVideos, RequestError
 from PIL import Image
@@ -277,3 +278,188 @@ def test_command_line_modes_do_not_mix(tmp_path, args):
     )
     assert done.returncode == 2 and "usage:" in done.stderr
     assert list(Path(tmp_path).iterdir()) == []
+
+
+def bars(path, *args, frames=12):
+    """A white bar at position N in frame N. Needs no decoder to say which frame it is."""
+    source = f"color=black:size={frames * 16}x64:rate=10:duration={frames / 10}"
+    shape = "geq=lum='if(between(X,N*16,N*16+15),235,16)':cb=128:cr=128"
+    ffmpeg("-f", "lavfi", "-i", source, "-vf", shape, *args, path)
+    return path
+
+
+def bar(row):
+    columns = np.asarray(picture(row).convert("L")).mean(0)
+    return int(columns.reshape(-1, 16).mean(1).argmax())
+
+
+@pytest.mark.parametrize(
+    ("name", "options"),
+    [
+        *((f"a.{ext}", [*X264, 2]) for ext in ("mp4", "mov", "mkv")),
+        *((f"a.{ext}", []) for ext in ("webm", "avi", "gif")),
+    ],
+)
+def test_pictures_show_the_requested_frame(tmp_path, videos, name, options):
+    path = bars(tmp_path / name, *options)
+    for part in (range(7), range(7, 12)):
+        rows = videos.look(path, frames=part)["frames"]
+        assert [bar(r) for r in rows] == list(part)
+        rows = videos.look(path, times_s=[i / 10 + 0.05 for i in part])["frames"]
+        assert [bar(r) for r in rows] == list(part)
+
+
+@pytest.mark.parametrize("gop", [1, 3, 12])
+@pytest.mark.parametrize("codec", ["mpeg4", "libx264"])
+def test_avi_with_reordered_frames_is_refused(tmp_path, videos, codec, gop):
+    """AVI stores no presentation times, so decoders shift or lose such frames."""
+    path = bars(tmp_path / "a.avi", "-c:v", codec, "-bf", 2, "-g", gop)
+    if (codec, gop) == ("libx264", 1):
+        # The encoder turns reordering off, so every frame must be right.
+        for part in (range(7), range(7, 12)):
+            rows = videos.look(path, frames=part)["frames"]
+            assert [bar(r) for r in rows] == list(part)
+    else:
+        with pytest.raises(RequestError, match="AVI"):
+            videos.look(path, frames=[3])
+
+
+def test_first_picture_must_be_at_the_start(tmp_path, videos, monkeypatch):
+    """A second guard, for shifted files whose header does not admit reordering."""
+    from framequery import local
+
+    path = bars(tmp_path / "a.avi", "-c:v", "mpeg4", "-bf", 2)
+    times = [i * 100_000 for i in range(12)]
+    monkeypatch.setattr(local, "_scan", lambda _: (times, "mpeg4", False))
+    with pytest.raises(RequestError, match="not at the start"):
+        videos.open(path)
+
+
+def test_picture_from_another_time_is_an_error(tmp_path, videos, monkeypatch):
+    from framequery import local
+
+    path = clip(tmp_path / "a.mp4")
+    times, *rest = local._scan(path)
+    times[5] += 30_000
+    monkeypatch.setattr(local, "_scan", lambda _: (times, *rest))
+    assert videos.look(path, frames=[4])["frames"][0]["frame"] == 4
+    with pytest.raises(RequestError, match="another frame's time"):
+        videos.look(path, frames=[5])
+
+
+def test_trimmed_file_skips_hidden_frames(tmp_path, videos):
+    """An edit list hides packets that are needed only to decode later ones."""
+    bars(tmp_path / "full.mp4", *X264, 0, "-g", 12)
+    path = tmp_path / "trim.mp4"
+    ffmpeg("-ss", 0.4, "-i", tmp_path / "full.mp4", "-c", "copy", path)
+    info = videos.open(path)
+    assert info["frames"] == 8
+    rows = videos.look(path, frames=range(8))["frames"]
+    assert [bar(r) for r in rows] == list(range(4, 12))
+    assert rows[0]["time_s"] == 0
+
+
+def test_damaged_file_never_swaps_frames_on_retry(tmp_path, videos):
+    path = clip(tmp_path / "a.mp4", *X264, 2, "-g", 10, size="320x240", seconds=3)
+    data = bytearray(path.read_bytes())
+    box = data.index(b"mdat")
+    start = box + int.from_bytes(data[box - 4 : box], "big") * 3 // 10
+    data[start : start + 1500] = bytes(1500)
+    path.write_bytes(data)
+    failures = 0
+    for k in range(30):
+        answers = []
+        for _ in range(4):
+            try:
+                (row,) = videos.look(path, frames=[k])["frames"]
+                answers.append(row["rgb_sha256"])
+            except RequestError as exc:
+                assert "Cannot decode" in str(exc) and "a.mp4" in str(exc)
+                answers.append(None)
+                failures += 1
+        assert len(set(answers)) == 1, (k, answers)
+    assert failures
+
+
+def test_shared_timestamps_are_ambiguous(tmp_path, videos):
+    # Matroska rounds to milliseconds, so 1,500 frames per second collide.
+    path = clip(tmp_path / "a.mkv", *X264, 0, rate=1500, seconds=0.008)
+    with pytest.raises(RequestError, match="share one timestamp"):
+        videos.look(path, frames=range(8))
+
+
+def test_playlist_cannot_pose_as_a_container(tmp_path, videos):
+    from framequery.local import _container
+
+    for kind in (b"free", b"skip", b"wide", b"mdat", b"moov", b"ftyp"):
+        assert not _container(b"<!--" + kind + b"--><MPD ")
+        assert _container(b"\0\0\0\x08" + kind + b"\0" * 8)
+    (tmp_path / "a.mp4").write_bytes(b"<!--free--><MPD></MPD>")
+    with pytest.raises(RequestError, match="not a supported video"):
+        videos.open("a.mp4")
+
+
+def test_packets_without_timestamps_are_explained(tmp_path, videos):
+    full = clip(
+        *(tmp_path / "full.mp4", *X264, 3, "-g", 10),
+        *("-x264-params", "open-gop=1:b-adapt=0:scenecut=0"),
+        seconds=4,
+    )
+    path = tmp_path / "trim.mkv"
+    ffmpeg("-ss", 1.75, "-i", full, "-c", "copy", path)
+    with pytest.raises(RequestError, match=r"no timestamp.*ffmpeg"):
+        videos.open(path)
+
+
+def test_index_must_agree_with_decoder(tmp_path, videos, monkeypatch):
+    from framequery import local
+
+    path = clip(tmp_path / "a.mp4")
+    times, *rest = local._scan(path)
+    for wrong in (times[:-1], [*times, times[-1] + 1]):
+        monkeypatch.setattr(local, "_scan", lambda _, t=wrong: (t, *rest))
+        with pytest.raises(RequestError, match="Cannot index"):
+            videos.open(path)
+
+
+def test_file_growing_during_open_is_refused(tmp_path, videos, monkeypatch):
+    from framequery import local
+
+    path = clip(tmp_path / "a.mkv")
+    scan = local._scan
+
+    def append(p):
+        result = scan(p)
+        with p.open("ab") as f:
+            f.write(b"\0")
+        return result
+
+    monkeypatch.setattr(local, "_scan", append)
+    with pytest.raises(RequestError, match="still being written"):
+        videos.open(path)
+
+
+def test_each_version_is_hashed_once(tmp_path, monkeypatch):
+    from framequery import investigate, local
+
+    calls = []
+    for module in (local, investigate):
+        original = module.fingerprint
+        monkeypatch.setattr(
+            module, "fingerprint", lambda p, f=original: calls.append(p) or f(p)
+        )
+    paths = [clip(tmp_path / f"{i}.mp4", seconds=0.3) for i in range(2)]
+    with LocalVideos([tmp_path], max_open=1) as videos:
+        for p in (*paths, *paths):
+            videos.look(p, frames=[1])
+    assert len(calls) == 2
+
+
+def test_extreme_values_are_request_errors(tmp_path, videos):
+    path = clip(tmp_path / "a.mp4")
+    for t in (1e308, 10**400, float("inf")):
+        with pytest.raises(RequestError, match="1.2"):
+            videos.look(path, times_s=[t])
+    for name in ("x" * 300, "", "a\0b", None):
+        with pytest.raises(RequestError):
+            videos.open(name)

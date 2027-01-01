@@ -69,8 +69,9 @@ with LocalVideos(["recordings"]) as videos:
 `framequery-mcp` without a catalog serves the same `open` and `look`. Repeat `--root` to allow more folders. The default is the working directory. Archive options such as `--site` and `--detect` need a catalog.
 
 - A time selects the frame on screen at that moment. Screen recorders often write nothing while the picture is still, so the last frame holds until the next one. The archive tool `views_at` uses stored durations and can refuse a time in such a stretch.
-- MP4, MOV, WebM, MKV, AVI and GIF are recognized by content. Playlists are refused because they can point FFmpeg at other files or addresses. MPEG-TS is refused because TorchCodec failed on our test clip. Links that lead outside the allowed folders are refused.
+- MP4, MOV, WebM, MKV, AVI and GIF are recognized by content. Playlists are refused because they can point FFmpeg at other files or addresses. MPEG-TS is refused because TorchCodec failed on our test clip. AVI files with reordered frames (B-frames) are refused because AVI stores no presentation times and the pictures came back shifted. Files with packets that lack timestamps also need conversion. Links that lead outside the allowed folders are refused.
 - Opening reads the whole file to hash it and to collect timestamps, so the first call on a long recording takes longer. If a file changes, the next `look` reports it once and the following call reads the new version.
+- Each picture's time is checked against the packet index, so a damaged file gives an error when the decoder returns a different frame. Decoders can still conceal damage inside a frame, and those pixels may vary between reads.
 
 ### Deployment boundaries
 

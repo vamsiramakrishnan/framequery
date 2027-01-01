@@ -125,10 +125,13 @@ def _hit(row):
     return data
 
 
-def _check_width(db, model, size):
+def _check_width(db, model, size, scope=()):
+    # Within a scope, hidden sources must not affect the outcome.
     entry = db.execute(
-        "SELECT width FROM track_sources WHERE model=? AND width IS NOT NULL LIMIT 1",
-        (model,),
+        "SELECT width FROM track_sources WHERE model=? AND width IS NOT NULL"
+        + (" AND source_id IN (SELECT value FROM json_each(?))" if scope else "")
+        + " LIMIT 1",
+        (model, *scope),
     ).fetchone()
     if entry and size is not None and size != entry[0]:
         raise RequestError("Inconsistent embedding dimensions for model")
@@ -261,7 +264,7 @@ class TrackIndex:
         hits, seen = [], set()
         scope = _scope(source_ids)
         with self._db() as db:
-            _check_width(db, self.model, len(v))
+            _check_width(db, self.model, len(v), scope)
             rows = db.execute(
                 """
                 SELECT track_id, source_id, camera, frame, time_us, label, bbox, cosine(vector,?1) AS score

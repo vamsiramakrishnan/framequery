@@ -30,11 +30,11 @@ def _serve(fn, *args, **kwargs):
 
 
 def _picture(images, crop, max_side):
-    """Pass only the options that change the native picture."""
+    """Pass options that change the native picture, or that lack pictures to change."""
     options = {}
-    if images and crop is not None:
+    if crop is not None:
         options["crop"] = crop
-    if images and max_side != 0:
+    if max_side != 0 and (images or max_side != MAX_SIDE):
         options["max_side"] = max_side
     return options
 

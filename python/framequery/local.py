@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from bisect import bisect_right
 from collections import OrderedDict
 from contextlib import contextmanager
@@ -21,11 +20,15 @@ from .investigate import Investigator
 def _container(head):
     """Recognize supported files by content.
 
-    FFmpeg also accepts playlists, which can name other files and addresses. An
-    allowlist keeps an opened path to the bytes of that one file.
+    FFmpeg also accepts playlists, which can name other files and addresses, so
+    only binary containers pass. An MP4 box starts with its size. The sizes seen
+    at the start of a file contain a zero byte, which a text playlist cannot.
     """
     return (
-        head[4:8] in {b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"}
+        (
+            head[4:8] in {b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"}
+            and 0 in head[:4]
+        )
         or head[:4] == b"\x1aE\xdf\xa3"
         or (head[:4] == b"RIFF" and head[8:12] == b"AVI ")
         or head[:6] in {b"GIF87a", b"GIF89a"}
@@ -44,12 +47,24 @@ def _scan(path):
         stream = container.streams.best("video")
         if stream is None:
             raise RequestError(f"{path} has no video stream")
+        if container.format.name == "avi" and stream.codec_context.has_b_frames:
+            raise RequestError(
+                f"{path} is an AVI with reordered frames and no reliable times. "
+                "Convert it to MP4 with ffmpeg"
+            )
         base = stream.time_base
-        stamps = sorted(
+        # The final packet of a demux is an empty flush marker.
+        stamps = [
             packet.pts
             for packet in container.demux(stream)
-            if packet.pts is not None and not packet.is_discard
-        )
+            if not packet.is_discard and (packet.size or packet.pts is not None)
+        ]
+        if missing := stamps.count(None):
+            raise RequestError(
+                f"{path} has {missing} packets with no timestamp. "
+                "Re-encode it with ffmpeg"
+            )
+        stamps.sort()
         if not stamps:
             raise RequestError(f"{path} has no video frames")
         return (
@@ -67,6 +82,11 @@ def _decoding(path):
     except RuntimeError as exc:
         reason = str(exc).strip().split("\n")[0][:200]
         raise RequestError(f"Cannot decode {path}: {reason}") from exc
+
+
+def _same_time(a, b):
+    """Allow for rounding of floating-point seconds to microseconds."""
+    return abs(a - b) <= 2
 
 
 class _Single:
@@ -91,8 +111,8 @@ class _Video:
 class LocalVideos:
     """Look at video files under allowed folders, by time or display index.
 
-    Relative paths start at the first folder. Each file is hashed once per
-    version, and every reply cites that hash. Calls are serialized.
+    Relative paths start at the first folder. Each version of a file is hashed
+    once, and every reply cites that hash. Calls are serialized.
     """
 
     def __init__(self, roots=(".",), *, max_open=8):
@@ -124,7 +144,11 @@ class LocalVideos:
                 f"{path} is outside the allowed folders ({folders}). "
                 "Restart the server with --root FOLDER to allow another one"
             )
-        if not full.exists():
+        try:
+            exists = full.exists()
+        except OSError as exc:
+            raise RequestError(f"Cannot open {path}: {exc.strerror}") from None
+        if not exists:
             raise RequestError(f"No such file: {full}")
         if not full.is_file():
             raise RequestError(f"{full} is not a file")
@@ -148,6 +172,8 @@ class LocalVideos:
         # The true end is known only after the decoder opens.
         segment = Segment(key, key, digest, "local", key, 0, 2**62)
         agent = Investigator(_Single(segment), site="local", cameras=[key])
+        # Reopening a decoder need not hash an unchanged file again.
+        agent._verified[segment] = token
         try:
             with _decoding(path):
                 first = agent.inspect(0, 2**62, {key: [0]})[key][0]
@@ -155,6 +181,11 @@ class LocalVideos:
             if count != len(times):
                 raise RequestError(
                     f"Cannot index {path}: {len(times)} packets, {count} frames"
+                )
+            if not _same_time(first["time_us"], 0):
+                raise RequestError(
+                    f"Cannot index {path}: the first picture is not at the start. "
+                    "Re-encode it with ffmpeg"
                 )
             if file_token(path) != token:
                 raise RequestError(f"{path} is still being written. Try again")
@@ -217,8 +248,8 @@ class LocalVideos:
             if times_s:
                 if not all(
                     type(t) in (int, float)
-                    and math.isfinite(t)
-                    and 0 <= round(t * 1e6) < end
+                    and 0 <= t <= end / 1e6
+                    and round(t * 1e6) < end
                     for t in times_s
                 ):
                     raise RequestError(
@@ -233,10 +264,24 @@ class LocalVideos:
                     raise RequestError(
                         f"{key} has {count} frames, numbered 0 to {count - 1}"
                     )
+            for i in ids:
+                near = video.times_us[max(0, i - 1) : i + 2]
+                if near.count(video.times_us[i]) > 1:
+                    raise RequestError(
+                        f"Frame {i} and a neighbor share one timestamp, so the decoder "
+                        "cannot tell them apart. Choose another frame"
+                    )
             with _decoding(key):
                 rows = video.agent.inspect(
                     0, end, {key: ids}, images=True, crop=crop, max_side=max_side
                 )[key]
+            for row in rows:
+                if not _same_time(row["time_us"], video.times_us[row["frame"]]):
+                    video.agent.close()
+                    raise RequestError(
+                        f"Cannot decode {key}: frame {row['frame']} came back with "
+                        "another frame's time. The file may be damaged"
+                    )
         output = []
         for n, row in enumerate(rows):
             item = {"frame": row["frame"], "time_s": video.times_us[row["frame"]] / 1e6}

@@ -624,9 +624,47 @@ def test_mcp_errors_tell_the_agent_what_to_change(corpus, recording):
             absent = await error("evidence", **span, frames={"absent": [0]})
             assert hidden.replace("hidden", "absent") == absent
             assert "recordings" in absent
+            # Picture options without pictures are a mistake, not a no-op.
+            for option in ({"crop": [0, 0, 8, 8]}, {"max_side": -4}):
+                frames = {"visible": [0]}
+                text = await error("evidence", **span, frames=frames, **option)
+                assert "images" in text
             # A camera outside the allowlist is refused without naming others.
             text = await error("views_at", times_us=[START], cameras=["office"])
             assert "dock" in text
 
     with Investigator(corpus, **SCOPE, max_frames=10) as agent:
+        asyncio.run(exercise(agent))
+
+
+def test_track_errors_do_not_reveal_hidden_recordings(corpus, tmp_path):
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    tracks = TrackIndex(tmp_path / "db", model="v1")
+    row = Observation(1, START + 100_000, "box", (0, 0, 20, 20), (1, 0, 0))
+    tracks.publish("hidden", "office", [row])
+
+    async def exercise(agent):
+        async with create_connected_server_and_client_session(
+            create_server(agent)
+        ) as client:
+            span = {"start_us": START, "end_us": END}
+            search = {**span, "embedding": [1, 0]}
+            result = await client.call_tool("search_tracks", search)
+            assert not result.isError
+            assert result.structuredContent["candidates"] == []
+            tracks.publish("visible", "dock", [row])
+            result = await client.call_tool("search_tracks", search)
+            assert result.isError and "dimensions" in result.content[0].text
+            result = await client.call_tool(
+                "related_views",
+                {**span, "track_id": "x", "max_gap_us": -1, "min_score": 0.5},
+            )
+            assert result.isError and "nonnegative" in result.content[0].text
+            result = await client.call_tool(
+                "search_tracks", {**search, "embedding": [1, 0, 0], "start_us": -5}
+            )
+            assert result.isError and "nonnegative" in result.content[0].text
+
+    with Investigator(corpus, **SCOPE, tracks=tracks) as agent:
         asyncio.run(exercise(agent))
