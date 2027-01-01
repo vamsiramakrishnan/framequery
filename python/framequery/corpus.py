@@ -17,6 +17,7 @@ from threading import local
 from uuid import uuid4
 
 from .catalog import _text
+from .errors import RequestError
 
 _DAY = 86_400_000_000
 _LOCAL = local()
@@ -35,7 +36,7 @@ def _interval(start, end):
         or type(end) is not int
         or not -(2**63) <= start < end < 2**63
     ):
-        raise ValueError(
+        raise RequestError(
             "Expected a nonempty half-open interval in integer microseconds"
         )
 
@@ -194,7 +195,9 @@ class Corpus:
         for rows in executor.map(scan, ([p] for p in paths)):
             count += len(rows)
             if max_results is not None and count > max_results:
-                raise ValueError("Narrow the investigation interval")
+                raise RequestError(
+                    "Too many recordings. Narrow the investigation interval"
+                )
             if rows:
                 pieces.append(rows)
         return list(merge(*pieces, key=lambda r: (r.start_us, r.camera, r.source_id)))
@@ -223,7 +226,7 @@ def _scan(site, start_us, end_us, names, max_results, paths):
         args.append(max_results + 1)
     rows = _connection().execute(sql, args).fetchall()
     if max_results is not None and len(rows) > max_results:
-        raise ValueError("Narrow the investigation interval")
+        raise RequestError("Too many recordings. Narrow the investigation interval")
     return [Segment(*r) for r in rows]
 
 
@@ -262,7 +265,7 @@ def _events(path, sources, start_us, end_us, kind, limit):
         .fetchall()
     )
     if len(rows) > limit:
-        raise ValueError("Narrow the event interval")
+        raise RequestError(f"More than {limit} events. Narrow the event interval")
     if any(type(t) is not int or tag != kind for _, _, t, tag in rows):
         raise ValueError("Expected integer event times and string kinds")
     return [

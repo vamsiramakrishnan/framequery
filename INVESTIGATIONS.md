@@ -39,13 +39,38 @@ framequery-mcp dock-catalog --site warehouse --camera dock --cache dock.sqlite
 | `segments` | `recordings` | Discover overlapping source IDs, cameras, intervals and versions. Paths stay on the server. |
 | `events` | `events` | With `--events facts.parquet`, select one exact event kind in an interval and join to scoped source versions. |
 | `at_times` | `views_at` | Request global microsecond times. Return all covering recordings per camera. An empty list marks a gap. |
-| `inspect` | `evidence` | Request zero-based display indices. Keep duplicates. Request pictures with `images=True` or detections with `detect=True` and a configured detector. |
+| `inspect` | `evidence` | Request zero-based display indices. Keep duplicates. Request [pictures](#pictures-and-errors) with `images=True` or detections with `detect=True` and a configured detector. |
 | `nearest` | `nearest_frames` | With `--index-dir root`, rank exact RGB differences for a promoted recording. The requested interval must include the whole recording. |
 | `search_tracks`, `related_views` | `search_tracks`, `related_views` | With `--tracks database model_id`, rank a supplied vector or find tentative links. Verify candidates against the original frames. |
 
-All intervals are half-open. The publisher maps each stream's first PTS to its global start. Clock correction, gaps within a recording and sensor calibration require validation at ingest. A time request cites the actual PTS and requested time. It leaves the display index unset. Each RGB digest covers contiguous interleaved 8-bit RGB in row order at the reported resolution. Images are lossless PNG bytes in base64. `--detect` loads SSDLite and may fetch its weights. Only reuse predictions from a deterministic frame-local model whose identity covers all output-affecting settings.
+All intervals are half-open. The publisher maps each stream's first PTS to its global start. Clock correction, gaps within a recording and sensor calibration require validation at ingest. A time request cites the actual PTS and requested time. It leaves the display index unset. Each RGB digest covers contiguous interleaved 8-bit RGB in row order at the reported resolution. Images are PNG. `--detect` loads SSDLite and may fetch its weights. Only reuse predictions from a deterministic frame-local model whose identity covers all output-affecting settings.
 
 A trusted publisher can write any event type to a Parquet file with string columns `source_id`, `generation` and `kind` plus int64 `time_us`. Anchor a shared event to one permitted recording. After resolving its time, request other cameras with `views_at`. See the [working example](benchmarks/event_replay.py) for deriving and publishing events from raw state vectors. Supplying an event log is optional.
+
+### Pictures and errors
+
+- A reply with pictures holds JSON text, then a caption and an MCP image block for each distinct picture. `image.index` in a row names its picture, counting from 1. Such replies omit `structuredContent`, because some clients show only that field when it is present. Replies without pictures carry the same rows in both places. The Python methods still return `png_base64` in each row.
+- `crop` is `[left, top, right, bottom]` in source pixels. `max_side` shrinks the result to fit and never enlarges it. The MCP tools default to 1280 pixels, and 0 requests native pixels. The Python methods default to native pixels. `rgb_sha256`, `width` and `height` always describe the complete source frame, so the hash matches the picture's own pixels only without cropping or shrinking.
+- Errors a caller can correct say what to change. The Python methods raise them as `RequestError`, a `ValueError`. The server hides the text of every other failure because it can contain storage paths. A forbidden recording reads the same as a nonexistent one.
+
+## Single files
+
+`LocalVideos` opens ordinary files without a catalog. Times are seconds from the first frame.
+
+```python
+from framequery import LocalVideos
+
+with LocalVideos(["recordings"]) as videos:
+    info = videos.open("bug.webm")
+    wide = videos.look("bug.webm", times_s=[0, info["duration_s"] / 2])
+    detail = videos.look("bug.webm", frames=[0], crop=[0, 0, 400, 200])
+```
+
+`framequery-mcp` without a catalog serves the same `open` and `look`. Repeat `--root` to allow more folders. The default is the working directory. Archive options such as `--site` and `--detect` need a catalog.
+
+- A time selects the frame on screen at that moment. Screen recorders often write nothing while the picture is still, so the last frame holds until the next one. The archive tool `views_at` uses stored durations and can refuse a time in such a stretch.
+- MP4, MOV, WebM, MKV, AVI and GIF are recognized by content. Playlists are refused because they can point FFmpeg at other files or addresses. MPEG-TS is refused because TorchCodec failed on our test clip. Links that lead outside the allowed folders are refused.
+- Opening reads the whole file to hash it and to collect timestamps, so the first call on a long recording takes longer. If a file changes, the next `look` reports it once and the following call reads the new version.
 
 ### Deployment boundaries
 

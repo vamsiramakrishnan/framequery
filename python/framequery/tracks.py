@@ -15,6 +15,7 @@ from itertools import groupby
 from pathlib import Path
 
 from .catalog import _box, _frame, _number, _text
+from .errors import RequestError
 
 
 @dataclass(frozen=True)
@@ -45,7 +46,7 @@ def _vector(values):
     v = [_number(x, "embedding coordinate") for x in values]
     scale = max(map(abs, v), default=0)
     if not scale:
-        raise ValueError("Expected a finite nonzero embedding")
+        raise RequestError("Expected a finite nonzero embedding")
     # Scaling first also handles subnormal coordinates and norms above DBL_MAX.
     v = [x / scale for x in v]
     length = math.hypot(*v)
@@ -130,7 +131,7 @@ def _check_width(db, model, size):
         (model,),
     ).fetchone()
     if entry and size is not None and size != entry[0]:
-        raise ValueError("Inconsistent embedding dimensions for model")
+        raise RequestError("Inconsistent embedding dimensions for model")
 
 
 class TrackIndex:
@@ -303,7 +304,7 @@ class TrackIndex:
         threshold = _number(min_score, "min_score")
         margin = _number(margin, "margin")
         if not -1 <= threshold <= 1 or not 0 <= margin <= 2:
-            raise ValueError("Invalid cosine threshold or ambiguity margin")
+            raise RequestError("Invalid cosine threshold or ambiguity margin")
         best = defaultdict(dict)
         scope = _scope(source_ids)
         with self._db() as db:

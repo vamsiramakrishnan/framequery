@@ -1,20 +1,133 @@
-"""Read-only MCP tools for a preconfigured archive. Run over local stdio."""
+"""Read-only MCP tools over local stdio.
+
+Without a catalog, open video files under the allowed folders. With a catalog,
+serve a preconfigured archive.
+"""
 
 from __future__ import annotations
 
 import argparse
+import json
 from contextlib import ExitStack
+from pathlib import Path
 from typing import Any
+
+from .errors import RequestError
+
+# Default longest side of a picture. Enough to read most interface text at 1080p.
+MAX_SIDE = 1280
 
 
 def _serve(fn, *args, **kwargs):
     # Source paths and underlying exceptions can include private storage details.
     try:
         return fn(*args, **kwargs)
+    except RequestError as exc:
+        reason = str(exc)
     except Exception:  # noqa: BLE001 - sanitize all exceptions at the tool boundary.
-        raise ValueError(
-            "Evidence unavailable. Check scope, interval, source version and limits."
-        ) from None
+        reason = "The server could not read or verify the source"
+    raise ValueError(f"Evidence unavailable. {reason}.")
+
+
+def _picture(images, crop, max_side):
+    """Pass only the options that change the native picture."""
+    options = {}
+    if images and crop is not None:
+        options["crop"] = crop
+    if images and max_side != 0:
+        options["max_side"] = max_side
+    return options
+
+
+def _reply(body, caption):
+    """Move pictures out of the JSON into image blocks.
+
+    Repeated pictures are sent once. Replies with pictures omit
+    structuredContent, because some clients show only that field when present.
+    """
+    from mcp.types import CallToolResult, ImageContent, TextContent
+
+    blocks, seen = [], {}
+
+    def strip(value):
+        if isinstance(value, list):
+            return [strip(v) for v in value]
+        if not isinstance(value, dict):
+            return value
+        data = value.get("png_base64")
+        row = {k: strip(v) for k, v in value.items() if k != "png_base64"}
+        if data is not None:
+            size = {"width": row["width"], "height": row["height"]}
+            if data not in seen:
+                seen[data] = len(seen) + 1
+                text = f"Image {seen[data]}: {caption(row)}"
+                blocks.append(TextContent(type="text", text=text))
+                blocks.append(
+                    ImageContent(type="image", data=data, mimeType="image/png")
+                )
+            row["image"] = {"index": seen[data], **(row.get("image") or size)}
+        return row
+
+    body = strip(body)
+    text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+    return CallToolResult(
+        content=[TextContent(type="text", text=text), *blocks],
+        structuredContent=None if blocks else body,
+    )
+
+
+def create_local_server(videos):
+    """Expose files under the folders chosen by the operator."""
+    from mcp.server.fastmcp import FastMCP
+
+    server = FastMCP(
+        "FrameQuery",
+        log_level="WARNING",
+        instructions=(
+            "Look inside video files. Use open for duration and size, then look for "
+            "pictures. Start with times spread over the video, then narrow the times "
+            "and crop to read small text."
+        ),
+    )
+
+    @server.tool(structured_output=False)
+    def open(path: str):
+        """Describe a video file: duration, frame count, frame rate, size, codec, audio.
+        Accepts MP4, MOV, WebM, MKV, AVI and GIF. Relative paths start at the server folder.
+        """
+        return _reply(_serve(videos.open, path), None)
+
+    @server.tool(structured_output=False)
+    def look(
+        path: str,
+        times_s: list[float] | None = None,
+        frames: list[int] | None = None,
+        crop: list[int] | None = None,
+        max_side: int = MAX_SIDE,
+    ):
+        """See up to eight frames of a video file as images.
+        Give times_s in seconds from the start, or zero-based frame numbers, not both.
+        crop is [left, top, right, bottom] in source pixels, and the width and height
+        in each row are the source size. Crop to read small text. Images shrink so the
+        longest side fits max_side. Use 0 for native pixels.
+        """
+        body = _serve(
+            videos.look,
+            path,
+            times_s=times_s,
+            frames=frames,
+            **_picture(True, crop, max_side),
+        )
+        name = Path(body["path"]).name
+        return _reply(
+            body, lambda r: f"{name} frame {r['frame']} at {r['time_s']:.3f} s"
+        )
+
+    return server
+
+
+def _archive_caption(row):
+    return f"{row['source_id']} ({row['camera']}) at {row['time_us']} us"
 
 
 def create_server(investigator):
@@ -28,47 +141,55 @@ def create_server(investigator):
         """List permitted recordings overlapping a half-open interval in microseconds."""
         return {"segments": _serve(investigator.segments, start_us, end_us)}
 
-    @server.tool()
+    @server.tool(structured_output=False)
     def evidence(
         start_us: int,
         end_us: int,
         frames: dict[str, list[int]],
         detect: bool = False,
         images: bool = False,
-    ) -> dict[str, Any]:
+        crop: list[int] | None = None,
+        max_side: int = MAX_SIDE,
+    ):
         """Fetch exact zero-based frame IDs per recording with PTS and RGB hashes.
-        Set detect for the configured detector, images for up to eight lossless PNGs.
+        Set detect for the configured detector, images to see up to eight frames.
+        crop is [left, top, right, bottom] in source pixels. Images shrink so the longest
+        side fits max_side. Use 0 for native pixels. Hashes cover the full source frame.
         """
-        return {
-            "rows": _serve(
-                investigator.inspect,
-                start_us,
-                end_us,
-                frames,
-                detect=detect,
-                images=images,
-            )
-        }
+        rows = _serve(
+            investigator.inspect,
+            start_us,
+            end_us,
+            frames,
+            detect=detect,
+            images=images,
+            **_picture(images, crop, max_side),
+        )
+        return _reply({"rows": rows}, _archive_caption)
 
     if hasattr(investigator, "at_times"):
 
-        @server.tool()
+        @server.tool(structured_output=False)
         def views_at(
             times_us: list[int],
             cameras: list[str] | None = None,
             detect: bool = False,
             images: bool = False,
-        ) -> dict[str, Any]:
-            """Request synchronized views by global microsecond time. Empty lists indicate uncovered cameras."""
-            return {
-                "views": _serve(
-                    investigator.at_times,
-                    times_us,
-                    cameras=cameras,
-                    detect=detect,
-                    images=images,
-                )
-            }
+            crop: list[int] | None = None,
+            max_side: int = MAX_SIDE,
+        ):
+            """Request synchronized views by global microsecond time. Empty lists indicate uncovered cameras.
+            images, crop and max_side work as in evidence.
+            """
+            views = _serve(
+                investigator.at_times,
+                times_us,
+                cameras=cameras,
+                detect=detect,
+                images=images,
+                **_picture(images, crop, max_side),
+            )
+            return _reply({"views": views}, _archive_caption)
 
     if getattr(investigator, "event_log", None) is not None:
 
@@ -143,6 +264,13 @@ def create_server(investigator):
     return server
 
 
+def _local(roots):
+    from .local import LocalVideos
+
+    with LocalVideos(roots or ["."]) as videos:
+        create_local_server(videos).run(transport="stdio")
+
+
 def main():
     from .corpus import Corpus
     from .evidence_cache import EvidenceCache
@@ -152,9 +280,15 @@ def main():
     from .tracks import TrackIndex
 
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("catalog")
-    p.add_argument("--site", required=True)
-    p.add_argument("--camera", action="append", required=True)
+    p.add_argument("catalog", nargs="?", help="Omit to open files directly")
+    p.add_argument(
+        "--root",
+        action="append",
+        help="Without a catalog, a folder whose videos may be opened. "
+        "Repeatable. Defaults to the working directory",
+    )
+    p.add_argument("--site", help="Required with a catalog")
+    p.add_argument("--camera", action="append", help="Required with a catalog")
     p.add_argument("--cache", help="Optional local SQLite file for this access scope")
     p.add_argument(
         "--adc", action="store_true", help="Use Google application default credentials"
@@ -169,6 +303,17 @@ def main():
     )
     p.add_argument("--index-bytes", type=int, default=256 << 20)
     a = p.parse_args()
+    if a.catalog is None:
+        archive = (a.site, a.camera, a.cache, a.adc, a.detect, a.tracks, a.events)
+        if any(archive) or a.index_dir:
+            p.error("archive options need a catalog")
+        if missing := [r for r in a.root or [] if not Path(r).is_dir()]:
+            p.error(f"--root is not a folder: {missing[0]}")
+        return _local(a.root)
+    if not a.site or not a.camera:
+        p.error("a catalog needs --site and --camera")
+    if a.root:
+        p.error("--root does not apply to a catalog")
     with ExitStack() as stack:
         cache = EvidenceCache(a.cache) if a.cache else None
         if cache is not None:

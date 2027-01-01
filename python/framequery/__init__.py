@@ -6,10 +6,12 @@ from .catalog import Catalog, pipeline_fingerprint
 from .clips import ClipStore
 from .corpus import Corpus, Segment
 from .engine import Plan, Query, Session
+from .errors import RequestError
 from .evidence_cache import EvidenceCache
 from .execution import BatchResult, Consumer, iter_shared, run_shared
 from .index import IndexCache, build_index
 from .investigate import Investigator
+from .local import LocalVideos
 from .models import FasterRCNN, SSDLite
 from .multicam import CameraWindow, MultiCameraPlan
 from .optimizer import Condition, Optimizer, Outcome, Signal, sequences
@@ -37,6 +39,7 @@ __all__ = [
     "IndexBuilder",
     "IndexCache",
     "Investigator",
+    "LocalVideos",
     "MultiCameraPlan",
     "Observation",
     "Optimizer",
@@ -46,6 +49,7 @@ __all__ = [
     "PyramidIndex",
     "Query",
     "RangeError",
+    "RequestError",
     "SSDLite",
     "SearchIndex",
     "Segment",
