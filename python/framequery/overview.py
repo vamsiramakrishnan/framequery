@@ -34,7 +34,14 @@ _NEAR_US = 500_000  # Time on each side that describes the surrounding motion.
 _HOLD_US = 250_000  # A frame shown longer than this is a pause, not slow motion.
 _MERGE_US = 250_000
 _STILL_US = 500_000
-_MOVE_US = 3_000_000  # Longest movement between two still pictures that is one change.
+_MOVE_US = 3_000_000  # A longer movement is listed apart from the changes.
+_DRIFT_US = 5_000_000  # Pauses in a slow drift are shorter than this.
+# A frame is a repeat if its mean color difference, of 255, is below the first
+# number, or below the second as a share of the larger steps nearby.
+_REPEAT = 0.05, 0.3
+# A step is not part of a fade if it is this many times larger than the usual step
+# of the movement, or this share of all its steps together.
+_ABRUPT = 5, 0.25
 _BUCKETS = 20
 _LABEL, _PAD = 22, 3
 
@@ -105,16 +112,16 @@ class Reader:
         )
 
 
-def _threshold(thumbs):
+def _threshold(a, b):
     """Raise the color threshold for noisy footage, within limits.
 
-    In static noise, 99% of differences stay within three times the median.
+    a and b are pairs of neighboring frames. In static noise, 99% of differences
+    stay within three times the median.
     """
     low, high = _LEVELS
-    if len(thumbs) < 2:
+    if not len(a):
         return low
-    at = np.unique(np.linspace(0, len(thumbs) - 2, 64).astype(int))
-    typical = np.median(np.abs(thumbs[at].astype(np.int16) - thumbs[at + 1]).max(-1))
+    typical = np.median(np.abs(a.astype(np.int16) - b).max(-1))
     return min(high, max(low, 4 * float(typical)))
 
 
@@ -124,63 +131,131 @@ def _difference(a, b, levels):
     return (d.max(-1) >= levels).mean(-1), d.mean((-1, -2))
 
 
-def _events(area, strength, stamps, end):
-    """Find changes that stand out from the motion around them.
+def _largest(thumbs, a, b, reference, levels):
+    """Largest changed share from one picture to any of thumbs[a:b]."""
+    return max(
+        float(_difference(thumbs[at : min(b, at + 512)], reference, levels)[0].max())
+        for at in range(a, b, 512)
+    )
 
-    Entry i compares frame i with the one before it. Entry 0 is unused.
+
+def _events(area, strength, times):
+    """Find steps that stand out from the motion around them.
+
+    Entry i compares frame i with the one before it. Entry 0 is unused. times has
+    one entry more, for the end of the last frame. Returns index ranges with the
+    largest share and strength of a step in each.
     """
-    times = np.array([*stamps, end])
+    times = np.array(times)
     gaps = np.diff(times)
-    held = np.array([0, *np.cumsum(np.where(gaps > _HOLD_US, gaps, 0))])
+    interval = gaps[gaps > 0].min()
+    # Recorders repeat frames of slower video. Judge motion by the distinct ones.
+    # Compression makes repeats differ a little, so compare them with larger steps.
+    least, portion = _REPEAT
+    lows = np.searchsorted(times, times[:-1] - _NEAR_US)
+    highs = np.searchsorted(times[:-1], times[:-1] + _NEAR_US, side="right")
+    frames = [0]
+    for i in range(1, len(strength)):
+        nearby = np.sort(strength[max(1, lows[i]) : highs[i]])
+        if strength[i] > max(least, portion * nearby[int(0.9 * (len(nearby) - 1))]):
+            frames.append(i)
+    frames = np.array(frames)
+    distinct = np.array([*times[frames], times[-1]])
+    gaps = np.diff(distinct)
+    # A frame shown for long is a pause, unless the video is simply that slow.
+    pauses = gaps > max(_HOLD_US, 1.5 * interval)
+    paused = np.array([0, *np.cumsum(np.where(pauses, gaps, 0))])
+    near = max(_NEAR_US, 2 * interval)
     events = []
-    for i in np.flatnonzero(area[1:] >= _AREA) + 1:
-        a, b = max(times[0], times[i] - _NEAR_US), min(end, times[i] + _NEAR_US)
-        paused = np.interp(b, times, held) - np.interp(a, times, held)
-        low = max(1, np.searchsorted(times, a))
-        high = np.searchsorted(times[:-1], b, side="right")
-        around = np.concatenate([strength[low:i], strength[i + 1 : high]])
-        usual = np.median(around) if len(around) and paused < (b - a) / 2 else 0
+    for k in range(1, len(frames)):
+        i, t = int(frames[k]), distinct[k]
+        if area[i] < _AREA:
+            continue
+        a, b = max(distinct[0], t - near), min(distinct[-1], t + near)
+        quiet = np.interp(b, distinct, paused) - np.interp(a, distinct, paused)
+        low = max(1, np.searchsorted(distinct, a))
+        high = np.searchsorted(distinct[:-1], b, side="right")
+        around = strength[np.concatenate([frames[low:k], frames[k + 1 : high]])]
+        usual = np.median(around) if len(around) and quiet < (b - a) / 2 else 0
         if strength[i] < 3 * usual + 0.05:
             continue
-        if events and times[i] - times[events[-1][1]] <= _MERGE_US:
-            events[-1][1] = int(i)
+        if events and t - times[events[-1][1]] <= _MERGE_US:
+            events[-1][1] = i
         else:
-            events.append([int(i), int(i)])
-    return [(a, b, float(area[a : b + 1].max())) for a, b in events]
+            events.append([i, i])
+    return [
+        (a, b, float(area[a : b + 1].max()), float(strength[a : b + 1].max()))
+        for a, b in events
+    ]
 
 
-def _still(thumbs, area, times, levels):
-    """Stretches that keep matching their own first frame, as index pairs.
+def _breaks(thumbs, area, levels):
+    """Find frames that stop matching the picture since the break before.
 
-    times has one entry more than thumbs, for the end of the last frame.
+    Returns indices starting with 0, and the changed share at each.
     """
-    runs, anchor = [], 0
-    for i in range(1, len(thumbs) + 1):
-        if (
-            i < len(thumbs)
-            and area[i] < _AREA
-            and _difference(thumbs[i], thumbs[anchor], levels)[0] < _AREA
-        ):
-            continue
-        if times[i] - times[anchor] >= _STILL_US:
-            runs.append((anchor, i))
-        anchor = i
-    return runs
+    found, shares = [0], [0.0]
+    for i in range(1, len(thumbs)):
+        share = float(_difference(thumbs[i], thumbs[found[-1]], levels)[0])
+        if max(share, area[i]) >= _AREA:
+            found.append(i)
+            shares.append(max(share, float(area[i])))
+    return found, shares
 
 
-def _moves(events, runs, thumbs, times, levels):
-    """Report a step or short movement between two still pictures as one change.
+def _partition(thumbs, area, times, levels):
+    """Split the frames into still stretches and movements between them.
 
-    A fade has steps too small to stand out. Keep steps that are most of the change.
+    Returns both as index pairs, movements with their largest changed share. An
+    instant change is a movement that starts and ends at one frame.
     """
-    for (_, a), (b, _) in pairwise(runs):
-        if times[b] - times[a] > _MOVE_US:
-            continue
-        share = float(_difference(thumbs[a : b + 1], thumbs[a - 1], levels)[0].max())
+    found, shares = _breaks(thumbs, area, levels)
+    ends = [*found[1:], len(thumbs)]
+    interval = min(b - a for a, b in pairwise(times) if b > a)
+    # One slow frame is not a stretch.
+    need = max(_STILL_US, min(3 * interval, 2_000_000))
+    still, moves = [], []
+    for k, (a, b) in enumerate(zip(found, ends, strict=True)):
+        if k:
+            if moves and not (still and still[-1][0] >= moves[-1][1]):
+                moves[-1][1] = a
+            else:
+                moves.append([a, a, found[k - 1], shares[k]])
+        length = times[b] - times[a]
+        # Between two breaks without a visible step, the picture is drifting.
+        drifting = (
+            0 < k < len(found) - 1
+            and max(area[a], area[b]) < _AREA
+            and length <= _DRIFT_US
+        )
+        if len(found) == 1 or (length >= need and not drifting):
+            still.append((a, b))
+    return still, [
+        (a, b, max(share, _largest(thumbs, a, b + 1, thumbs[n], levels)))
+        for a, b, n, share in moves
+    ]
+
+
+def _combine(events, moves, times, strength):
+    """Merge steps that stand out with the movements that contain them.
+
+    Returns changes and longer movements. Each movement is in one of them, unless
+    steps that stand out explain all of it.
+    """
+    changes, moving = [], []
+    for a, b, share in moves:
         inside = [e for e in events if a <= e[1] and e[0] <= b]
-        if share >= _AREA and all(e[2] < share / 2 for e in inside):
-            events = [e for e in events if e not in inside] + [(a, b, share)]
-    return sorted(events)
+        short = times[b] - times[a] <= _MOVE_US
+        if short:
+            # A slide or fade is one change, not its larger steps.
+            steps = strength[a : b + 1]
+            usual = np.median(steps[steps > _REPEAT[0]]) if inside else 0
+            least = min(_ABRUPT[0] * usual, _ABRUPT[1] * steps.sum())
+            inside = [e for e in inside if e[3] >= least]
+        changes += [e[:3] for e in inside]
+        if not (inside and inside[0][0] <= a and b <= inside[-1][1]):
+            (changes if short else moving).append((a, b, share))
+    return sorted(changes), moving
 
 
 def _activity(thumbs, stamps, edges, levels, consecutive):
@@ -195,8 +270,7 @@ def _activity(thumbs, stamps, edges, levels, consecutive):
     for low, high in pairwise(cuts.tolist()):
         a = max(1, low)
         if a < high:
-            share = _difference(thumbs[a:high], thumbs[a - 1], levels)[0].max()
-            output.append(round(float(share), 3))
+            output.append(round(_largest(thumbs, a, high, thumbs[a - 1], levels), 3))
         else:
             output.append(0.0 if consecutive or low < high else None)
     return output
@@ -295,13 +369,20 @@ def summarize(path, times_us, keys, size, start, end, tiles):
     reader = Reader(path, times_us)
     scale = _THUMB / max(size)
     small = tuple(max(1, round(n * scale)) for n in size)
-    thumbs = np.concatenate(
-        [
-            part.reshape(len(part), -1, 3)
-            for part in reader.read(ids, small, consecutive=consecutive)
-        ]
-    )
-    levels = _threshold(thumbs)
+
+    def thumbnails(ids, consecutive):
+        parts = reader.read(ids, small, consecutive=consecutive)
+        return np.concatenate([part.reshape(len(part), -1, 3) for part in parts])
+
+    thumbs = thumbnails(ids, consecutive)
+    if consecutive:
+        at = np.arange(len(ids) - 1)[:: max(1, len(ids) // 64)]
+        levels = _threshold(thumbs[at], thumbs[at + 1])
+    else:
+        # Key frames differ by more than noise, so read some of their neighbors.
+        at = np.linspace(1, len(ids) - 2, 8).astype(int)
+        near = thumbnails([i for k in at for i in (ids[k], ids[k] + 1)], False)
+        levels = _threshold(near[::2], near[1::2])
     area, strength = np.zeros(len(ids)), np.zeros(len(ids))
     for at in range(1, len(ids), 512):
         part = slice(at, at + 512)
@@ -311,9 +392,10 @@ def summarize(path, times_us, keys, size, start, end, tiles):
 
     if consecutive:
         times = [*stamps, covered]
-        runs = _still(thumbs, area, times, levels)
-        events = _events(area, strength, stamps, covered)
-        events = _moves(events, runs, thumbs, times, levels)
+        runs, moves = _partition(thumbs, area, times, levels)
+        events, moving = _combine(
+            _events(area, strength, times), moves, times, strength
+        )
     else:
         # Nothing between these frames was read, so list every difference.
         events = [
@@ -351,9 +433,13 @@ def summarize(path, times_us, keys, size, start, end, tiles):
     body["changes"] = changes
     body["changes_omitted"] = len(events) - len(kept)
     if consecutive:
-        longest = sorted(runs, key=lambda r: times[r[0]] - times[r[1]])[:MAX_CHANGES]
-        body["still"] = [[times[a] / 1e6, times[b] / 1e6] for a, b in sorted(longest)]
-        body["still_omitted"] = len(runs) - len(longest)
+        for name, spans in (("moving", moving), ("still", runs)):
+            longest = sorted(spans, key=lambda r: times[r[0]] - times[r[1]])
+            body[name] = [
+                [times[r[0]] / 1e6, times[r[1]] / 1e6]
+                for r in sorted(longest[:MAX_CHANGES])
+            ]
+            body[f"{name}_omitted"] = max(0, len(spans) - MAX_CHANGES)
     body["activity"] = {"step_s": round(step / 1e6, 6), "change": activity}
 
     picks, more = _distinct(thumbs, tiles, levels)

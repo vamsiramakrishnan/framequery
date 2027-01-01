@@ -529,3 +529,175 @@ def test_small_change_in_noise_is_listed(tmp_path, videos):
     body = videos.overview(paint(tmp_path / "a.mp4", colors, size=(640, 360)))
     assert body["still"] == [[0, 2], [2, 4]]
     assert [c["time_s"] for c in body["changes"]] == [2]
+
+
+def fade(start, stop, before, after, count):
+    """Gray pictures that go from one level to another between two frames."""
+    level = np.interp(range(count), [start, stop], [before, after])
+    return [gray(round(v)) for v in level]
+
+
+def test_a_fade_cut_by_a_range_end_is_listed_on_both_sides(
+    tmp_path, videos, monkeypatch
+):
+    path = paint(tmp_path / "a.mp4", fade(60, 90, 40, 200, 150), rate=30)
+    for start, end in ((0, 2.5), (2.5, 5), (2.2, 2.8), (0, 5)):
+        body = videos.overview(path, start_s=start, end_s=end)
+        (change,) = body["changes"]
+        assert max(start, 2) <= change["time_s"] <= max(start, 2) + 0.15
+        assert min(end, 3) - 0.15 <= change["until_s"] <= min(end, 3)
+        assert body["moving"] == []
+    sparse(monkeypatch, (64, 48), 40)
+    found, start = [], 0
+    while start is not None:
+        body = videos.overview(path, start_s=start)
+        found += body["changes"]
+        start = body.get("stopped_at_s")
+    assert found[0]["time_s"] < 2.2 and found[-1]["until_s"] > 2.8
+
+
+def test_slow_drift_is_not_still(tmp_path, videos):
+    """Neighboring frames and even half seconds look alike here."""
+    body = videos.overview(paint(tmp_path / "a.mp4", fade(20, 40, 100, 140, 60)))
+    (change,) = body["changes"]
+    assert 2 < change["time_s"] <= 2.7 and 3.3 <= change["until_s"] <= 4
+    assert change["area"] == 1 and len(body["still"]) == 2
+    body = videos.overview(paint(tmp_path / "b.mp4", fade(10, 110, 60, 160, 120)))
+    ((a, b),) = body["moving"]
+    assert 1 < a <= 2.5 and 9.5 <= b <= 11 and body["changes"] == []
+    assert body["still"] == [[0, a], [b, 12]]
+
+
+def test_key_frames_show_pale_differences(tmp_path, videos, monkeypatch):
+    """Large differences elsewhere must not pass for noise."""
+
+    def pale(picture):
+        picture[:] = 230
+        picture[10:34, 10:38] = 210
+
+    colors = [*pages(8), gray(230), pale, *pages(18)[10:]]
+    keys = ("-force_key_frames", "expr:eq(mod(n,20),0)", "-g", 1000, *X264, 0)
+    path = paint(tmp_path / "a.mp4", [c for c in colors for _ in range(20)], *keys)
+    sparse(monkeypatch, (64, 48), 100)
+    body = videos.overview(path)
+    assert body["examined"]["every_frame"] is False
+    assert [c["time_s"] for c in body["changes"]] == list(range(2, 36, 2))
+
+
+def rolling(picture, n, seed):
+    """A textured picture that moves steadily."""
+    blocks = np.random.default_rng(seed).integers(30, 226, (12, 16, 3), np.uint8)
+    large = np.kron(blocks, np.ones((picture.shape[0] // 12,) * 2 + (1,), np.uint8))
+    picture[:] = np.roll(large, n, axis=1)
+
+
+@pytest.mark.parametrize(
+    "rate, repeat",
+    [(60, 2), (120, 4), (60, 1), (25, 1), (10, 1), (5, 1), (3, 1), (2, 1)],
+)
+def test_motion_is_moving_and_its_cuts_are_exact(tmp_path, videos, rate, repeat):
+    """repeat is how often each picture occurs, as in a 60 fps recording of 30 fps video."""
+    seconds, colors = 12, []
+    for n in range(seconds * rate):
+        scene = n // (4 * rate)
+
+        def draw(picture, n=n // repeat, scene=scene):
+            rolling(picture, n, scene)
+
+        colors.append(draw)
+    path = paint(tmp_path / "a.mp4", colors, rate=rate, size=(128, 96))
+    body = videos.overview(path)
+    assert [c["time_s"] for c in body["changes"]] == [4, 8]
+    assert all("until_s" not in c for c in body["changes"])
+    ((a, b),) = body["moving"]
+    assert a <= 4 / rate * repeat and b >= seconds - 2 * repeat / rate - 0.001
+    assert body["still"] == []
+
+
+def test_changes_close_together_are_all_shown(tmp_path, videos):
+    flash = fade(60, 90, 40, 200, 150)
+    flash[75] = gray(255)
+    body = videos.overview(paint(tmp_path / "a.mp4", flash, rate=30))
+    shown = [(c["time_s"], c["until_s"]) for c in body["changes"]]
+    assert (2.5, 2.533333) in shown and len(shown) == 2
+    assert shown[0][0] <= 2.15 and shown[0][1] >= 2.85
+
+    def page(n):
+        def draw(picture):
+            picture[:] = 240 if n < 120 else 30
+            share = min(1, max(0, (n - 138) / 30))
+            picture[:, round(160 - 80 * share) :] = (90, 90, 250)
+
+        return draw
+
+    colors = [page(n) for n in range(300)]
+    body = videos.overview(paint(tmp_path / "b.mp4", colors, rate=60, size=(160, 90)))
+    assert any(c["time_s"] == 2 and "until_s" not in c for c in body["changes"])
+    assert max(c.get("until_s", 0) for c in body["changes"]) == pytest.approx(
+        2.8, abs=0.05
+    )
+
+
+def test_every_moment_is_still_moving_or_changing(tmp_path, videos):
+    """Random videos and ranges: an empty answer only when nothing changed."""
+    random = np.random.default_rng(5)
+    for n in range(4):
+        levels, truth = [], []
+        while len(levels) < 200:
+            last = levels[-1] if levels else 60
+            levels += [last] * int(random.integers(1, 30))
+            goal, length = int(random.integers(0, 256)), int(random.integers(1, 40))
+            truth.append((len(levels), len(levels) + length))
+            levels += (
+                np.linspace(last, goal, length + 1)[1:].round().astype(int).tolist()
+            )
+        path = paint(tmp_path / f"{n}.mp4", [gray(v) for v in levels])
+        for _ in range(12):
+            a, b = sorted(random.choice(len(levels) - 1, 2, replace=False).tolist())
+            body = videos.overview(path, start_s=a / 10, end_s=b / 10)
+            part = levels[a : b + 1]
+            differs = max(part) - min(part) >= 30
+            assert bool(body["changes"] or body["moving"]) or not differs
+            if len(set(part)) == 1:
+                assert body["still"] == [[a / 10, b / 10]]
+                assert body["changes"] == body["moving"] == []
+            spans = [
+                (c["time_s"], c.get("until_s", c["time_s"])) for c in body["changes"]
+            ]
+            for low, high in body["still"]:
+                shown = levels[round(low * 10) : round(high * 10)]
+                assert max(shown) - min(shown) < 30
+                assert not any(s < high and e > low for s, e in spans + body["moving"])
+
+
+def test_cuts_are_exact_in_a_compressed_recording(tmp_path, videos):
+    """Compression makes repeated frames differ slightly from each other."""
+    colors = []
+    for n in range(480):
+
+        def draw(picture, n=n):
+            rolling(picture, n // 2 // 2, n // 120)
+            picture[:] = picture // 2 + 60
+
+        colors.append(draw)
+    lossy = ("-c:v", "libx264", "-crf", 30, "-pix_fmt", "yuv420p")
+    path = paint(tmp_path / "a.mp4", colors, *lossy, rate=60, size=(320, 240))
+    body = videos.overview(path)
+    assert [c["time_s"] for c in body["changes"]] == [2, 4, 6]
+    assert all("until_s" not in c for c in body["changes"])
+
+
+@pytest.mark.parametrize("start, stop, end", [(60, 75, 87), (6, 21, 90)])
+def test_a_fade_near_the_end_or_start_is_one_change(tmp_path, videos, start, stop, end):
+    path = paint(tmp_path / "a.mp4", fade(start, stop, 40, 240, end), rate=30)
+    (change,) = videos.overview(path)["changes"]
+    assert change["time_s"] == pytest.approx(start / 30, abs=0.05)
+    assert change["until_s"] == pytest.approx(stop / 30, abs=0.05)
+
+
+def test_a_faint_flash_inside_a_fade_is_shown(tmp_path, videos):
+    levels = fade(60, 90, 40, 200, 150)
+    levels[75] = gray(levels[75][0] + 50)
+    body = videos.overview(paint(tmp_path / "a.mp4", levels, rate=30))
+    assert [c["time_s"] for c in body["changes"] if c["until_s"] < 2.6] == [2.5]
+    assert len(body["changes"]) == 2
