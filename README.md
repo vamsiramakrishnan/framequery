@@ -25,9 +25,10 @@ claude mcp add framequery -- framequery-mcp --root /path/to/project
 | Tool | Use |
 |---|---|
 | `open` | Duration, frame count, frame rate, size, codec and whether there is audio. |
+| `overview` | What changes and when, still stretches, and one contact sheet of distinct pictures with their times. Repeat it on a shorter range for detail. |
 | `look` | Up to eight frames as images, by `times_s` or `frames`. Add `crop` to read small text. `max_side` defaults to 1280 pixels. Use 0 for native pixels. |
 
-[Single files](INVESTIGATIONS.md#single-files) covers the Python equivalent, supported formats and folder access.
+[Single files](INVESTIGATIONS.md#single-files) covers the Python equivalent, supported formats and folder access. [Overviews](INVESTIGATIONS.md#overviews) explains what an overview can miss.
 
 ## Install
 

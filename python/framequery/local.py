@@ -60,16 +60,18 @@ def _scan(path):
         # The final packet of a demux is an empty flush marker.
         # AVI stores decode times only. Without reordering they are the display
         # times, whereas presentation times derived for H.264 can be a frame late.
-        stamps = [
-            packet.dts if avi else packet.pts
+        packets = [
+            (packet.dts if avi else packet.pts, packet.is_keyframe)
             for packet in container.demux(stream)
             if not packet.is_discard and (packet.size or packet.pts is not None)
         ]
+        stamps = [pts for pts, _ in packets]
         if missing := stamps.count(None):
             raise RequestError(
                 f"{path} has {missing} packets with no timestamp. "
                 "Re-encode it with ffmpeg"
             )
+        packets.sort()
         stamps.sort()
         if not stamps:
             raise RequestError(f"{path} has no video frames")
@@ -77,6 +79,7 @@ def _scan(path):
             [round((pts - stamps[0]) * base * 1_000_000) for pts in stamps],
             stream.codec_context.name,
             bool(container.streams.audio),
+            [i for i, (_, key) in enumerate(packets) if key],
         )
 
 
@@ -110,6 +113,7 @@ class _Video:
     info: dict
     token: tuple
     times_us: list
+    keys: list
     end_us: int
     agent: Investigator
 
@@ -171,7 +175,7 @@ class LocalVideos:
                     "Use MP4, MOV, WebM, MKV, AVI or GIF, or convert it with ffmpeg"
                 )
         try:
-            times, codec, audio = _scan(path)
+            times, codec, audio, keys = _scan(path)
         except av.error.FFmpegError as exc:
             raise RequestError(f"Cannot read {path}: {exc.strerror}") from None
         key, digest = str(path), bytes(fingerprint(path)).hex()
@@ -212,7 +216,7 @@ class LocalVideos:
             "codec": codec,
             "audio": audio,
         }
-        return _Video(info, token, times, end, agent)
+        return _Video(info, token, times, keys, end, agent)
 
     def _get(self, path, *, refresh):
         full = self._resolve(path)
@@ -298,6 +302,47 @@ class LocalVideos:
                     item[field] = row[field]
             output.append(item)
         return {"path": key, "sha256": video.info["sha256"], "frames": output}
+
+    def overview(self, path, *, start_s=None, end_s=None, tiles=12):
+        """Summarize a file or a time range: changes, still stretches and a contact sheet.
+
+        Each call decodes a bounded amount. examined says whether every frame was
+        read. A long range may use key frames only, or end early at stopped_at_s.
+        """
+        from . import overview
+
+        if type(tiles) is not int or not 1 <= tiles <= overview.MAX_TILES:
+            raise RequestError(f"tiles must be from 1 to {overview.MAX_TILES}")
+        with self._lock:
+            video = self._get(path, refresh=False)
+            info, limit = video.info, video.end_us
+            start = 0 if start_s is None else start_s
+            end = limit / 1e6 if end_s is None else end_s
+            if not (
+                type(start) in (int, float)
+                and type(end) in (int, float)
+                and 0 <= start < limit / 1e6
+                and start < end
+            ):
+                raise RequestError(
+                    "start_s must be at least 0, before end_s and below the "
+                    f"duration, {limit / 1e6} s"
+                )
+            start = round(start * 1e6)
+            end = max(start + 1, round(min(end, limit / 1e6) * 1e6))
+            full = Path(info["path"])
+            body = overview.summarize(
+                full,
+                video.times_us,
+                video.keys,
+                (info["width"], info["height"]),
+                start,
+                end,
+                tiles,
+            )
+            if file_token(full) != video.token:
+                raise RequestError(f"{full} changed while it was read. Call again")
+            return {**info, **body}
 
     def close(self):
         with self._lock:

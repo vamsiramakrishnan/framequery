@@ -84,9 +84,9 @@ def create_local_server(videos):
         "FrameQuery",
         log_level="WARNING",
         instructions=(
-            "Look inside video files. Use open for duration and size, then look for "
-            "pictures. Start with times spread over the video, then narrow the times "
-            "and crop to read small text."
+            "Look inside video files. Start with overview, which shows what changes "
+            "and when. Repeat it on a shorter range for detail. Then use look for full "
+            "pictures at those times, and crop to read small text."
         ),
     )
 
@@ -96,6 +96,26 @@ def create_local_server(videos):
         Accepts MP4, MOV, WebM, MKV, AVI and GIF. Relative paths start at the server folder.
         """
         return _reply(_serve(videos.open, path), None)
+
+    @server.tool(structured_output=False)
+    def overview(
+        path: str,
+        start_s: float | None = None,
+        end_s: float | None = None,
+        tiles: int = 12,
+    ):
+        """Summarize a video, or a range of it, with one contact sheet of distinct pictures.
+        changes lists moments that stand out, with the share of the picture that changed.
+        still lists stretches with no visible change. Tiles are numbered, with times.
+        Check examined. If every_frame is false, brief events may be missing: a change lies
+        between after_s and time_s, so repeat with that range. If stopped_at_s is present,
+        nothing later was read, so continue with start_s at that time. Very small changes,
+        such as a few typed letters, are never listed.
+        """
+        body = _serve(videos.overview, path, start_s=start_s, end_s=end_s, tiles=tiles)
+        name, count = Path(body["path"]).name, len(body["tiles"])
+        text = f"contact sheet of {name}, {count} tiles, read left to right"
+        return _reply(body, lambda _: text)
 
     @server.tool(structured_output=False)
     def look(

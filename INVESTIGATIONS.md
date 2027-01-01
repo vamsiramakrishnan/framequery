@@ -66,12 +66,30 @@ with LocalVideos(["recordings"]) as videos:
     detail = videos.look("bug.webm", frames=[0], crop=[0, 0, 400, 200])
 ```
 
-`framequery-mcp` without a catalog serves the same `open` and `look`. Repeat `--root` to allow more folders. The default is the working directory. Archive options such as `--site` and `--detect` need a catalog.
+`framequery-mcp` without a catalog serves the same `open`, `overview` and `look`. Repeat `--root` to allow more folders. The default is the working directory. Archive options such as `--site` and `--detect` need a catalog.
 
 - A time selects the frame on screen at that moment. Screen recorders often write nothing while the picture is still, so the last frame holds until the next one. The archive tool `views_at` uses stored durations and can refuse a time in such a stretch.
 - MP4, MOV, WebM, MKV, AVI and GIF are recognized by content. Playlists are refused because they can point FFmpeg at other files or addresses. MPEG-TS is refused because TorchCodec failed on our test clip. AVI files with reordered frames (B-frames) are refused because AVI stores no presentation times and the pictures came back shifted. Files with packets that lack timestamps are refused too. Re-encode either kind to MP4. Copying the stream with `-c copy` keeps the wrong times, and FrameQuery cannot detect every such copy. Links that lead outside the allowed folders are refused.
 - Opening reads the whole file to hash it and to collect timestamps, so the first call on a long recording takes longer. If a file changes, the next `look` reports it once and the following call reads the new version.
 - Each picture's time is checked against the packet index, so a damaged file gives an error when the decoder returns a different frame. Decoders can still conceal damage inside a frame, and those pixels may vary between reads.
+
+### Overviews
+
+`videos.overview("bug.webm")` summarizes a file, or the part between `start_s` and `end_s`, in one call.
+
+| Field | Meaning |
+|---|---|
+| `changes` | Up to 20 moments that stand out from the motion around them, with the share of the picture that changed. `until_s` marks the end of a short burst, such as a flash or an animation. `changes_omitted` counts the rest. |
+| `still` | Up to 20 stretches of at least half a second that keep matching their first frame. |
+| `activity` | For each of 20 equal slices, the largest change from the picture shown as the slice began. |
+| `tiles`, `sheet` | Up to 12 pictures by default, and at most 20, chosen to look different from each other and shown in time order. `more_distinct` says whether other distinct pictures were left out. |
+| `examined` | How many frames were read, and whether that was every frame. |
+
+- **Work is bounded.** One call decodes about five billion pixels, or 2,400 frames at 1080p. A longer range uses up to 240 key frames. Each change then lies between `after_s` and `time_s`, `largest_gap_s` gives the longest unread stretch, and `still` is left out. Repeat the call on a shorter range to read every frame. With fewer than eight key frames in the range, the call reads from the start and returns `stopped_at_s`. Continue from that time.
+- **Small changes are missed.** Frames are compared as color thumbnails 64 cells on the longer side. A change below about 0.4% of the picture is never listed, such as a few typed letters, a moving pointer or a small icon. Faint color differences are ignored too. An empty `changes` list does not show that nothing happened.
+- **A change is not an explanation.** Continuous motion appears in `activity` and not in `changes`. Use `look` at the reported times to see what happened.
+
+On a shared 4-core CPU, overviews of two 10-second 1080p warehouse clips took about 2.5 s each. A synthetic 10-minute 1080p file read by key frames took 2.8 s, and a synthetic 720p file with a single key frame took 17.8 s. These are single runs.
 
 ### Deployment boundaries
 

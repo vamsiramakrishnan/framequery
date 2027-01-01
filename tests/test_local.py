@@ -224,7 +224,7 @@ def test_stdio_process_end_to_end(tmp_path):
         ):
             await client.initialize()
             tools = {t.name for t in (await client.list_tools()).tools}
-            assert tools == {"open", "look"}
+            assert tools == {"open", "overview", "look"}
             info = await client.call_tool("open", {"path": "bug.webm"})
             assert not info.isError, info.content[0].text
             assert json.loads(info.content[0].text)["frames"] == 5
@@ -343,7 +343,7 @@ def test_first_picture_must_be_at_the_start(tmp_path, videos, monkeypatch):
 
     path = bars(tmp_path / "a.avi", "-c:v", "mpeg4", "-bf", 2)
     times = [i * 100_000 for i in range(12)]
-    monkeypatch.setattr(local, "_scan", lambda _: (times, "mpeg4", False))
+    monkeypatch.setattr(local, "_scan", lambda _: (times, "mpeg4", False, [0]))
     with pytest.raises(RequestError, match="not at the start"):
         videos.open(path)
 
