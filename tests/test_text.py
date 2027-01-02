@@ -7,6 +7,7 @@ import random
 import shutil
 import subprocess
 import sys
+import time
 
 import numpy as np
 import pytest
@@ -490,6 +491,206 @@ def test_a_spinner_beside_text_does_not_cut_its_times(tmp_path, videos):
     match = only(videos.find_text("a.mp4", "uploading report"))
     assert (match["start_s"], match["end_s"]) == (1.3, 3.5)
     assert "moved" not in match
+
+
+def toasts(*lines):
+    return page(
+        (20, 20, "Inbox"), *[(380, 60 + 40 * n, t) for n, t in enumerate(lines)]
+    )
+
+
+def test_notices_that_move_up_stay_apart(tmp_path, videos):
+    a, b, c = (f"Upload failed: {name}" for name in ("alpha", "bravo", "delta"))
+    shown = [[a], [a, b], [a, b, c], [b, c], [c]]
+    film(tmp_path / "a.mp4", *[(toasts(*lines), 15) for lines in shown])
+    matches = finish(videos, "a.mp4", "upload failed")["matches"]
+    times = [(m["text"][-5:], m["start_s"], m["end_s"]) for m in matches]
+    assert times == [("alpha", 0, 4.5), ("bravo", 1.5, 6), ("delta", 3, 7.5)]
+    assert not any("also" in m for m in matches)
+
+
+def test_a_notice_that_takes_the_place_of_another_is_apart(tmp_path, videos):
+    a, b = "Upload failed: a.txt", "Upload failed: b.txt"
+    scenes = [(toasts(a), 15), (toasts(a, b), 15), (toasts(b), 15)]
+    film(tmp_path / "a.mp4", *scenes)
+    matches = finish(videos, "a.mp4", "upload failed")["matches"]
+    assert [(m["start_s"], m["end_s"]) for m in matches] == [(0, 3), (1.5, 4.5)]
+
+
+def arrow(picture, x, y):
+    """A pointer with its tip at x, y."""
+    shape = [(0, 0), (0, 17), (4, 13), (7, 19), (10, 18), (7, 12), (12, 12)]
+    picture = picture.copy()
+    points = [(x + a, y + b) for a, b in shape]
+    ImageDraw.Draw(picture).polygon(points, "black", outline="white")
+    return picture
+
+
+def test_a_change_under_a_pointer_ends_a_match(tmp_path, videos):
+    one, two = (page(*HOME[:1], (40, 150, f"Payment {n} due")) for n in (8081, 8087))
+    scenes = [(one, 20), (arrow(one, 146, 155), 20), (arrow(two, 146, 155), 10)]
+    film(tmp_path / "a.mp4", *scenes, (two, 20))
+    match = only(finish(videos, "a.mp4", "payment 8081 due"))
+    # The pointer covers the digit from 2 s, and it changes at 4 s.
+    assert match["start_s"] == 0 and 2 <= match["end_s"] <= 5
+    match = only(finish(videos, "a.mp4", "payment 8087 due"))
+    assert 2 <= match["start_s"] <= 5 and match["end_s"] == 7
+
+
+def test_a_pointer_that_stops_on_words_does_not_split_a_match(tmp_path, videos):
+    shown = page(*HOME[:1], (40, 150, "Payment was declined"))
+    stops = [(arrow(shown, x, y), 4) for x, y in ((45, 152), (110, 156), (160, 150))]
+    film(tmp_path / "a.mp4", (shown, 15), *stops, (shown, 15))
+    match = only(finish(videos, "a.mp4", "payment was declined"))
+    assert (match["start_s"], match["end_s"]) == (0, 4.2)
+
+
+def reading(chunk, line, box, first, last, **options):
+    """A match of one reading, and its times in samples."""
+    row = text._Row(line, text.normalize(line), box, first, first, last)
+    row = text.replace(row, part=box, whole=(first, last), **options)
+    return [(chunk, row, 0), (chunk, row, 0), False, [(chunk, row, 0)], {}]
+
+
+def blank(samples):
+    """A chunk with nothing on it."""
+    blocks = np.zeros((samples, 4, 40), bool)
+    lost = np.zeros(samples, bool)
+    stamps = [n * text.STEP_US for n in range(samples + 1)]
+    return text._Chunk(list(range(samples)), stamps, blocks, blocks.copy(), lost)
+
+
+def test_overlapping_readings_of_a_still_line_are_one_match():
+    chunk, box = blank(80), (25, 2, 191, 19)
+    early, late = (reading(chunk, "File Edit", box, *s) for s in ((3, 12), (56, 79)))
+    # A clock beside the line is sometimes read with it.
+    early[3] += reading(chunk, "File Edit 10:31", (25, 2, 290, 19), 10, 12)[3]
+    early, late = (text._summary(m) for m in (early, late))
+    # Each was followed on its own, up to where the line looked different.
+    early.last, late.first = chunk.stamps[53], chunk.stamps[14]
+    (match,) = text._unite([early, late])
+    assert (match.first, match.last) == (chunk.stamps[3], chunk.stamps[80])
+    assert len(match.readings) == 3 and not match.moved
+
+
+def test_readings_of_different_widths_are_not_movement(tmp_path, videos, monkeypatch):
+    """A clock can be read with the name beside it, and the name alone."""
+    shop(tmp_path / "a.mp4")
+    finish(videos, "a.mp4", "order")
+    index = next(iter(videos._videos.values())).text
+    chunk = blank(80)
+    (match, *_) = [reading(chunk, "10:31 Matthew", (409, 1, 630, 18), 20, 30)]
+    later = reading(chunk, "Matthew", (537, 1, 630, 17), 31, 40)
+    match[1], match[3] = later[1], match[3] + later[3]
+
+    def trace(chunk, row, step, limit, deadline, path):
+        known = row.first - 1 if step < 0 else row.last + 1
+        path[chunk.stamps[known]] = int(row.box[0]), 1
+        return known
+
+    monkeypatch.setattr(index, "_trace", trace)
+    monkeypatch.setattr(index, "_edge", lambda c, row, step, *_: c.stamps[row.first])
+    found = index._match(match, 0, chunk.stamps[-1], text.monotonic() + 9)
+    assert not found.moved
+
+
+def test_a_line_read_with_a_wider_box_has_not_moved():
+    chunk = blank(80)
+    found = reading(chunk, "Matthew", (409, 1, 630, 17), 20, 30)[3]
+    found += reading(chunk, "Matthew", (537, 1, 630, 17), 31, 40)[3]
+    (match,) = text._merge(found)
+    assert not match[2]
+
+
+def test_many_scrolling_matches_are_joined_quickly():
+    """Two and a half minutes of a log, where every line has the word."""
+    chunk, found = blank(600), []
+    chunk.shifts = [(n, n + 4, 0, -44, (0, 0, 640, 360)) for n in range(0, 592, 4)]
+    for first in range(0, 592, 4):
+        for line in range(14):
+            box = (8, 8 + 22 * line, 300, 24 + 22 * line)
+            words = f"[{first // 2 + line}] built target"
+            found += reading(chunk, words, box, first, first + 3, alone=True)[3]
+    began = time.process_time()
+    matches = text._merge(found)
+    assert time.process_time() - began < 4
+    assert len(matches) == len({row.key for _, row, _ in found})
+
+
+@pytest.mark.parametrize("dx", [2, 5])
+def test_lines_that_move_diagonally_are_followed(tmp_path, videos, dx):
+    words = "Payment was declined"
+    moving = [(page((14 + dx * n, 39 + 2 * n, words)), 1) for n in range(75)]
+    film(tmp_path / "a.mp4", *moving, rate=25)
+    match = only(finish(videos, "a.mp4", words))
+    assert (match["start_s"], match["end_s"], match["moved"]) == (0, 3, True)
+
+
+def test_lines_that_move_sideways_are_marked(tmp_path, videos):
+    words = "Payment was declined"
+    moving = [(page((4 * n, 150, words)), 1) for n in range(100)]
+    film(tmp_path / "a.mp4", *moving, rate=25)
+    match = only(finish(videos, "a.mp4", words))
+    assert (match["start_s"], match["end_s"], match["moved"]) == (0, 4, True)
+
+
+def test_a_line_that_moves_and_stops_is_marked(tmp_path, videos):
+    words = "Payment was declined"
+    places = [300 - 4 * min(n, 50) for n in range(125)]
+    film(tmp_path / "a.mp4", *[(page((40, y, words)), 1) for y in places], rate=25)
+    match = only(finish(videos, "a.mp4", words))
+    assert (match["start_s"], match["end_s"], match["moved"]) == (0, 5, True)
+
+
+def test_one_of_two_equal_lines_can_leave(tmp_path, videos):
+    words = "Payment was declined"
+    both = page((40, 60, words), (40, 250, words))
+    film(tmp_path / "a.mp4", (both, 15), (page((40, 250, words)), 15))
+    matches = finish(videos, "a.mp4", words)["matches"]
+    times = {m["box"][1] > 200: (m["start_s"], m["end_s"]) for m in matches}
+    assert times == {False: (0, 1.5), True: (0, 3)} and len(matches) == 2
+
+
+def test_pale_text_inside_a_dark_border_ends_when_it_changes(tmp_path, videos):
+    def field(words):
+        picture = page((14, 43, words), ink="#c0c0c0", points=12)
+        ImageDraw.Draw(picture).rectangle((6, 40, 250, 62), outline="black", width=2)
+        return picture
+
+    scenes = [(field(f"Filter {n}"), 15) for n in ("apple", "cherry", "apple")]
+    film(tmp_path / "a.mp4", *scenes)
+    matches = finish(videos, "a.mp4", "filter apple")["matches"]
+    assert [(m["start_s"], m["end_s"]) for m in matches] == [(0, 1.5), (3, 4.5)]
+
+
+def test_a_title_with_a_clock_above_scrolling_output_is_one_match(tmp_path, videos):
+    def screen(n):
+        lines = [f"[{k:03}] built module {k * 7919 % 1000}" for k in range(n, n + 14)]
+        rows = [(8, 34 + 22 * k, line) for k, line in enumerate(lines)]
+        return page((8, 4, f"todo.py - editor 12:00:{n:02}"), *rows, points=14)
+
+    film(tmp_path / "a.mp4", *[(screen(n), 10) for n in range(8)])
+    match = only(finish(videos, "a.mp4", "todo.py"))
+    assert (match["start_s"], match["end_s"]) == (0, 8)
+    assert "moved" not in match
+
+
+def test_large_letters_that_are_added_are_read_whole(tmp_path, videos):
+    words = ("Total", "Total 31", "Total 31 ok")
+    shown = [page((40, 300, w), size=(1920, 1080), points=220) for w in words]
+    film(tmp_path / "a.mp4", *[(picture, 12) for picture in shown])
+    match = only(finish(videos, "a.mp4", "total 31 ok"))
+    assert (match["start_s"], match["end_s"]) == (2.4, 3.6)
+
+
+def test_a_counter_lists_its_states(tmp_path, videos):
+    states = [f"Uploading file {3 * n + 1}%" for n in range(30)]
+    film(tmp_path / "a.mp4", *[(page(*HOME[:1], (20, 100, s)), 2) for s in states])
+    match = only(finish(videos, "a.mp4", "uploading file"))
+    assert (match["start_s"], match["end_s"]) == (0, 6)
+    assert {other["text"] for other in match["also"]} <= set(states)
+    # Some states are shown between two comparisons, and not all are read right.
+    assert len(match["also"]) == 10 and match["also_omitted"] >= 8
 
 
 def test_text_that_fades_in_slowly_is_read(tmp_path, videos):

@@ -41,6 +41,7 @@ _FEW = 3  # Fewer differing pixels than this are noise.
 _REACH = 40  # Most samples to check for the start or end of one line.
 _BATCH = 4
 _SCROLL_US = 2_000_000  # Longest time between two readings of scrolling text.
+_NEAR = 192  # Pixels to look around a line that moved both across and down.
 _MARKS = str.maketrans("‘’“”–—−", "''\"\"---")
 
 _ALIKE = str.maketrans("i1|!0", "llllo")
@@ -231,6 +232,7 @@ class _Row:
     last: int
     part: tuple = None  # Where the matching words are, about.
     whole: tuple = None  # First and last sample of the whole line, if set apart.
+    alone: bool = False  # Other lines take its place, so compare the whole line.
 
 
 @dataclass
@@ -622,21 +624,24 @@ class TextIndex:
                     if a < b:
                         gap = {"start_s": a / 1e6, "end_s": b / 1e6, "damaged": True}
                         unread.append(gap)
+            jumps = None
             for row in chunk.rows:
                 if row.key not in answers:
                     answers[row.key] = contains(row.key, key)
                 if answers[row.key] is None:
                     continue
-                # The rest of the line may change, such as a clock. Where the picture
-                # scrolls, the next line can have the same words at the same place.
+                # The rest of the line may change, such as a clock. Where lines move,
+                # the next one can have the same words at the same place.
                 level, a, b = answers[row.key]
                 part = _part(row, a, b)
-                first, last = row.first, row.last
-                if not _scrolled(chunk, row):
+                first, last = whole = row.first, row.last
+                jumps = _jumps(chunk.rows) if jumps is None else jumps
+                alone = _scrolled(chunk, row) or _replaced(row, jumps)
+                if not alone:
                     first, last = chunk.shown(part, row.seen)
                 if last >= low - _REACH and first < high + _REACH:
-                    whole = row.first, row.last
-                    row = replace(row, first=first, last=last, part=part, whole=whole)
+                    times = {"first": first, "last": last, "whole": whole}
+                    row = replace(row, part=part, alone=alone, **times)
                     found.append((chunk, row, level))
         exact, similar = ([f for f in found if f[2] == n] for n in (0, 1))
         shown, omitted = self._matches(exact, start, end, deadline)
@@ -741,15 +746,14 @@ class TextIndex:
     def _watch(self, chunk, row, also):
         """Make a function that tells if a frame shows the matching words of a line.
 
-        Where the picture scrolls, the whole line must be the same. Elsewhere the rest
-        may change, and also receives what was read instead.
+        Where lines take each other's place, the whole line must be the same. Elsewhere
+        the rest may change, and also receives what was read instead.
         """
-        scrolls = _scrolled(chunk, row)
         x0, y0, x1, y1 = row.part
         # The place of the words is an estimate.
         side = (y1 - y0) / 2
         box = max(row.box[0], x0 - side), y0, min(row.box[2], x1 + side), y1
-        box = row.box if scrolls else box
+        box = row.box if row.alone else box
         alike, unlike = [self._crop(chunk.ids[row.seen], box)], []
         keys = set()
 
@@ -766,7 +770,7 @@ class TextIndex:
             line = _known(chunk, row, i) or self._line(i, row.box)
             key = normalize(line)
             if key not in keys:
-                if scrolls or not (self._key in key and self._key in row.key):
+                if row.alone or not (self._key in key and self._key in row.key):
                     unlike.append(crop)
                     return False
                 also.setdefault(key, (line, int(self._times[i])))
@@ -818,22 +822,32 @@ class TextIndex:
         (chunk, row, _), (later, final, _), moved, readings, also = match
         first, last = chunk.stamps[row.first], later.stamps[final.last + 1]
         path = {}
+
+        def follow(chunk, row, step, limit):
+            """The last sample that shows a line, if it moved there."""
+            nonlocal moved
+            places = {}
+            known = self._trace(chunk, row, step, limit, deadline, places)
+            path.update(places)
+            shifted = _shifted(places, row)
+            moved = moved or shifted
+            return known if shifted else None
+
         if row.first and first > start and monotonic() < deadline:
             first = self._edge(chunk, row, -1, start, deadline, also)
             if first > start:
-                known = self._trace(chunk, row, -1, start, deadline, path)
-                if known < row.first and _shifted(path, row):
+                known = follow(chunk, row, -1, start)
+                if known is not None:
                     first = min(first, chunk.stamps[known])
         late = final.last + 2 < len(later.stamps) and later.stamps[final.last] < end
         if late and monotonic() < deadline:
             last = self._edge(later, final, 1, end, deadline, also)
             if last < end:
-                known = self._trace(later, final, 1, end, deadline, path)
-                if known > final.last and _shifted(path, final):
+                known = follow(later, final, 1, end)
+                if known is not None:
                     last = max(last, later.stamps[known + 1])
         if last <= start or first > end:
             return None
-        moved = moved or _shifted(path, row) or _shifted(path, final)
         return _Found(first, last, moved, readings, path, also)
 
     def _describe(self, found, start, end):
@@ -889,12 +903,17 @@ class TextIndex:
             picture = self._picture(chunk.ids[known + step])
             if picture is None:
                 break
-            # Look above and below its last place, and then on both sides.
+            # Look above and below its last place, then on both sides, and then around.
             _, score, _, (_, top) = _find(picture[:, x : x + width], line)
             place = x, top
             if score < 0.7:
                 _, score, _, (left, _) = _find(picture[y : y + height], line)
                 place = left, y
+            if score < 0.7:
+                left, top = max(0, x - _NEAR), max(0, y - _NEAR)
+                near = picture[top : y + height + _NEAR, left : x + width + _NEAR]
+                _, score, _, place = _find(near, line)
+                place = place[0] + left, place[1] + top
             if score < 0.7:
                 break
             keys = keys or self._keys(chunk, row)
@@ -1025,6 +1044,32 @@ def _level(a, b):
     return abs(a[1] - b[1]) < (b[3] - b[1]) / 2
 
 
+def _beside(a, b):
+    """Whether two boxes are at about the same place."""
+    return _level(a, b) and b[0] < a[2] and a[0] < b[2]
+
+
+def _jumps(rows):
+    """When and where a line left its place for another one, and arrived there."""
+    lines, jumps = {}, []
+    for row in rows:
+        if len(row.key) >= 6:
+            lines.setdefault(row.key, []).append(row)
+    for shown in lines.values():
+        for a, b in pairwise(sorted(shown, key=lambda row: row.first)):
+            if abs(b.first - a.last - 1) <= 2 and not _beside(a.box, b.box):
+                jumps += [(a.last + 1, a.box), (b.first, b.box)]
+    return jumps
+
+
+def _replaced(row, jumps):
+    """Whether a line moved to or from the place of a line as that appeared or left."""
+    return any(
+        min(abs(k - row.first), abs(k - row.last - 1)) <= 1 and _beside(row.box, box)
+        for k, box in jumps
+    )
+
+
 def _scrolled(chunk, row):
     """Whether a line is in an area that scrolls while, or just before or after it."""
     x, y = (row.box[0] + row.box[2]) / 2, (row.box[1] + row.box[3]) / 2
@@ -1129,7 +1174,7 @@ def _unite(matches):
     for match in matches:
         for other in output:
             if match.first <= other.last and (
-                _meets(other, match) or _meets(match, other)
+                _meets(other, match) or _meets(match, other) or _stays(other, match)
             ):
                 other.last = max(other.last, match.last)
                 other.moved |= match.moved
@@ -1140,6 +1185,15 @@ def _unite(matches):
         else:
             output.append(match)
     return output
+
+
+def _stays(match, other):
+    """Whether two matches have the same line at the same place."""
+    return not (match.moved or other.moved) and any(
+        a.key == b.key and _beside(a.box, b.box)
+        for _, a, _ in match.readings
+        for _, b, _ in other.readings
+    )
 
 
 def _summary(match):
@@ -1188,20 +1242,28 @@ def _merge(found):
     empty dict for other lines read at its place.
     """
     found = sorted(found, key=lambda f: f[0].stamps[f[1].first])
-    matches = []
+    matches, recent = [], []
     for item in found:
         chunk, row, _ = item
-        for match in matches:
+        begins = chunk.stamps[row.first]
+        # Those that ended longer ago cannot continue, even where the picture scrolls.
+        recent = [
+            match
+            for match in recent
+            if match[1][0].stamps[match[1][1].last + 1] >= begins - _SCROLL_US
+        ]
+        for match in recent:
             earlier, last, _ = match[1]
             ends = earlier.stamps[last.last + 1]
             x, y = row.box[0] - last.box[0], row.box[1] - last.box[1]
             height = row.box[3] - row.box[1]
-            level = _level(last.box, row.box)
-            touching = row.box[0] < last.box[2] and last.box[0] < row.box[2]
-            # Where the picture scrolls, another line has taken the place.
             same = row.key.translate(_ALIKE) == last.key.translate(_ALIKE)
-            held = same or not _scrolled(chunk, row)
-            if held and level and touching and chunk.stamps[row.first] <= ends:
+            held = same or not row.alone
+            if held and begins <= ends and _beside(last.box, row.box):
+                # A line that slides by is still beside its last place.
+                old = match[0][1]
+                ahead = [row.box[n] - old.box[n] for n in (0, 2)]
+                match[2] |= row.key == old.key and min(map(abs, ahead)) > height
                 break
             if (
                 same
@@ -1218,7 +1280,9 @@ def _merge(found):
                 match[2] = True
                 break
         else:
-            matches.append([item, item, False, [item], {}])
+            match = [item, item, False, [item], {}]
+            matches.append(match)
+            recent.append(match)
             continue
         match[3].append(item)
         if chunk.stamps[row.last + 1] >= earlier.stamps[last.last + 1]:
