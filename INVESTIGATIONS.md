@@ -104,16 +104,17 @@ On a shared 4-core CPU, overviews of two 10-second 1080p warehouse clips took ab
 | Field | Meaning |
 |---|---|
 | `matches` | Up to 20 lines in time order, each with the line as read, `start_s`, `end_s`, `seen_s` and `box`. Pass `box` to `look` as `crop`, at `seen_s`, to check a match. `moved` marks a line that scrolled, and its box is the place at `seen_s`. `matches_omitted` counts the rest. |
+| `also` | In a match, up to 10 other lines read at that place during the match, each with `seen_s`. The words you searched for stayed while the rest changed, as when one error replaces another. `also_omitted` counts the rest. |
 | `exact` | False for a line that is only similar. Similar lines are listed when nothing matches exactly, and otherwise counted in `similar`. |
 | `complete` | True when all the text found in the range was read, apart from the brief text described below. |
-| `unread` | Up to 10 times and boxes that were not read yet. Entries without a box were not looked at. `damaged` marks times that could not be decoded. |
+| `unread` | Up to 10 times and boxes that were not read yet. Entries without a box were not looked at. `damaged` marks times that could not be decoded, and repeating the call does not help there. `unread_omitted` counts the rest. |
 
 The query is part of one line. Separate columns, such as table cells, count as separate lines. Case, spacing and the style of quotes and dashes do not matter. Similar lines may have characters that look alike, such as `l` and `I`, and one wrong character in eight for queries of six characters or more.
 
-- **Reading takes time.** One call reads for about 25 seconds and keeps the result in memory while the file is unchanged. If `complete` is false, a missing match proves nothing: repeat the call to continue, or give `start_s` and `end_s`. Once everything is read, further searches take well under a second. Text shown longest is read first.
+- **Reading takes time.** One call reads for about 25 seconds, and can take up to 40 on large or slow files. It keeps the result in memory while the file is unchanged. If `complete` is false, a missing match proves nothing: repeat the call to continue, or give `start_s` and `end_s`. Once everything is read, further searches usually take under a second, and a few seconds when many scrolling lines match. Text shown longest is read first.
 - **Brief text can be missed.** The picture is compared every 0.25 seconds, so text shown for less can go unseen. Small areas, such as a line being typed, are read when they rest for two comparisons, or about every 2 seconds.
-- **Scrolling is read in steps.** Two readings up to 2 seconds apart that share three lines, moved by the same distance, are taken to cover what scrolled by between them.
-- **Times describe the matching words.** They are usually exact to the frame, and to 0.25 seconds for scrolling lines. In noisy video they can be a few tenths of a second off. When a call runs out of time, they are the times at which the line was certainly seen.
+- **Scrolling is read in steps.** Two readings up to 2 seconds apart that share three lines, moved by the same distance, cover what scrolled by between them. Each picture in between is checked against them, and areas that differ, such as a status line, are read.
+- **Times describe the matching words.** They are usually exact to the frame, and to 0.25 seconds for scrolling lines. In noisy video they can be a few tenths of a second off. Words that are covered or changed for up to half a second, or by a moving pointer, count as still there. When a call runs out of time, the times given are the times at which the line was certainly seen.
 - **Recognition makes mistakes.** Very small, faint, tilted or decorative text may be read wrongly or not at all, and `complete` does not rule that out. It was tested on English screens only.
 - **Video inside the picture costs time.** A webcam or a playing video can look like new text at every comparison. If the boxes in `unread` only show such an area, there is no need to continue.
 

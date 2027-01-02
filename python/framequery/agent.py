@@ -132,11 +132,12 @@ def create_local_server(videos):
         """Find when and where words are on screen, such as an error message.
         text is part of one line. Case and spacing do not matter. Each match has the line
         as read, when it is on screen, and box, which fits crop in look. Check it with look
-        at seen_s. If nothing matches exactly, similar lines are returned with exact false.
+        at seen_s. also lists other lines read at that place meanwhile.
+        If nothing matches exactly, similar lines are returned with exact false.
         One call reads for about half a minute. If complete is false, unread lists times and
         boxes not read yet, so no match does not mean the text is absent. Repeat the same
-        call to continue, or give a shorter range. A box that only shows moving video needs
-        no more calls. Text shown for under half a second can be missed.
+        call to continue, or give a shorter range. Stop if only damaged times are left, or
+        boxes that only show moving video. Text shown for under half a second can be missed.
         """
         body = _serve(videos.find_text, path, text, start_s=start_s, end_s=end_s)
         return _reply(body, None)

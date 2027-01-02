@@ -11,7 +11,7 @@ import re
 import threading
 import unicodedata
 from bisect import bisect_left, bisect_right
-from collections import Counter
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from time import monotonic
@@ -27,11 +27,16 @@ STEP_US = 250_000  # Text shown for less than this can be missed.
 CHUNK_US = 120_000_000  # Scanned at once. Less for large or fast video.
 MAX_MATCHES = 20
 MAX_UNREAD = 10
+MAX_ALSO = 10
+REFINE_S = 6.0  # Time to work out exact times for the matches.
+
+_CACHE = 200 << 20  # Bytes of pictures to keep while working out times.
 
 _BLOCK = 16
 _CHANGE = 32  # Color difference, of 255, of a changed pixel or the edge of a letter.
 _BRIEF = 12  # Blocks of a small area. If shown for one sample, it is not read.
 _REST = 8  # Samples to wait for such an area to rest.
+_SAME = 6  # Fewer differing pixels than this show the same words.
 _REACH = 40  # Most samples to check for the start or end of one line.
 _BATCH = 4
 _SCROLL_US = 2_000_000  # Longest time between two readings of scrolling text.
@@ -100,6 +105,19 @@ def recognize(picture, scale=1.0, wanted=None):
         if read.txts and read.scores[0] >= 0.5 and read.txts[0].strip():
             lines.append((read.txts[0], box))
     return lines
+
+
+def recognize_line(picture, scale=1.0):
+    """Read a picture of one line, without looking for lines."""
+    import cv2
+
+    picture = cv2.cvtColor(np.ascontiguousarray(picture), cv2.COLOR_RGB2BGR)
+    if scale != 1:
+        picture = cv2.resize(
+            picture, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC
+        )
+    read = _recognizer()(picture, use_det=False, use_cls=False, use_rec=True)
+    return read.txts[0] if read.txts else ""
 
 
 def _straighten(picture, corners):
@@ -211,6 +229,18 @@ class _Row:
     first: int
     last: int
     part: tuple = None  # Where the matching words are, about.
+    whole: tuple = None  # First and last sample of the whole line, if set apart.
+
+
+@dataclass
+class _Found:
+    """A match, with its times in microseconds and the readings it came from."""
+
+    first: int
+    last: int
+    moved: bool
+    readings: list
+    path: dict  # Where a scrolling line is, by time.
 
 
 @dataclass
@@ -280,8 +310,10 @@ class _Chunk:
         """The samples shown at any time from start to end."""
         low = int(np.searchsorted(self.stamps, start, side="right")) - 1
         high = int(np.searchsorted(self.stamps[:-1], end, side="right"))
-        # Text on the next sample may have appeared before end.
-        return max(0, low), min(high + 1, len(self.ids))
+        if self.stamps[high - 1] < end:
+            # Text on the next sample may have appeared before end.
+            high = min(high + 1, len(self.ids))
+        return max(0, low), high
 
     def shown(self, box, k):
         """First and last sample on which a line stays as it is at sample k."""
@@ -326,6 +358,7 @@ class TextIndex:
         self._step = max(10_000_000, round(CHUNK_US * share))
         self._chunks = {}
         self._live = None
+        self._recent = OrderedDict()
 
     def close(self):
         """Release the decoder and keep what was read."""
@@ -373,7 +406,10 @@ class TextIndex:
                 ready[unscanned[0]] = None
             else:
                 break
-        return self._report(key, start, end, wanted, began + BUDGET_S + 8)
+        self._key = key
+        body = self._report(key, start, end, wanted, monotonic() + REFINE_S)
+        self._recent.clear()
+        return body
 
     def _add(self, n):
         chunk = self._scan(n)
@@ -441,6 +477,16 @@ class TextIndex:
                 return [None]
         return [picture for i in ids for picture in self._pictures([i])]
 
+    def _picture(self, i):
+        """Decode one frame and keep the latest ones."""
+        if i not in self._recent:
+            self._recent[i] = self._pictures([i])[0]
+        self._recent.move_to_end(i)
+        size = self._size[0] * self._size[1] * 3
+        while len(self._recent) > max(2, _CACHE // size):
+            self._recent.popitem(last=False)
+        return self._recent[i]
+
     def _read(self, chunk, picks, deadline):
         for k in sorted(picks):
             picture = self._pictures([chunk.ids[k]])[0]
@@ -474,24 +520,29 @@ class TextIndex:
             steps = [k for k in range(a + 1, b) if (chunk.unread[k] & part).any()]
             # Find the longest shared line in each picture in between.
             old, _ = max(near, key=lambda pair: _size(pair[0]))
-            origin = self._box(old, 0)[:2]
-            crops = self._crops([chunk.ids[a]], old) if steps else None
-            if not crops:
+            ends = self._pictures([chunk.ids[a], chunk.ids[b]]) if steps else [None]
+            if any(picture is None for picture in ends):
                 continue
-            at = np.zeros(2)
-            line, end = crops[0].astype(np.uint8), np.array([x, y])
+            x0, y0, x1, y1 = self._box(old, 0)
+            line = ends[0][y0:y1, x0:x1]
+            end = np.array(_find(ends[1], line)[3]) - (x0, y0)
+            if abs(end - (x, y)).max() > 8:
+                continue
+            at = np.zeros(2, int)
             for k in steps:
                 picture = self._pictures([chunk.ids[k]])[0]
                 if picture is None:
                     break
-                scores = cv2.matchTemplate(picture, line, cv2.TM_CCOEFF_NORMED)
-                _, score, _, place = cv2.minMaxLoc(scores)
-                moved = np.array(place) - origin
+                _, score, _, place = _find(picture, line)
+                moved = np.array(place) - (x0, y0)
                 low, high = np.minimum(at, end) - 4, np.maximum(at, end) + 4
                 if score < 0.7 or (moved < low).any() or (moved > high).any():
                     break
                 at = moved
-                chunk.unread[k] &= ~part
+                # Other areas, such as a status line, may have changed in place.
+                views = [(ends[0], moved), (ends[1], moved - end)]
+                views += [(picture, (0, 0)) for picture in ends]
+                chunk.unread[k] &= ~(part & _explained(picture, views, part.shape))
 
     def _read_picture(self, chunk, k, picture):
         need, letters = chunk.unread[k].copy(), chunk.letters[k]
@@ -548,9 +599,12 @@ class TextIndex:
             lost = np.flatnonzero(chunk.lost[low:high]) + low
             for part in np.split(lost, np.flatnonzero(np.diff(lost) > 1) + 1):
                 if len(part):
-                    a = max(start, chunk.stamps[part[0]]) / 1e6
-                    b = min(end, chunk.stamps[part[-1] + 1]) / 1e6
-                    unread.append({"start_s": a, "end_s": b, "damaged": True})
+                    a = max(start, chunk.stamps[part[0]])
+                    b = min(end, chunk.stamps[part[-1] + 1])
+                    # The sample after the range only helps to find changes.
+                    if a < b:
+                        gap = {"start_s": a / 1e6, "end_s": b / 1e6, "damaged": True}
+                        unread.append(gap)
             for row in chunk.rows:
                 if row.key not in answers:
                     answers[row.key] = contains(row.key, key)
@@ -561,7 +615,8 @@ class TextIndex:
                 part = _part(row, a, b)
                 first, last = chunk.shown(part, row.seen)
                 if last >= low - _REACH and first < high + _REACH:
-                    row = replace(row, first=first, last=last, part=part)
+                    whole = row.first, row.last
+                    row = replace(row, first=first, last=last, part=part, whole=whole)
                     found.append((chunk, row, level))
         exact, similar = ([f for f in found if f[2] == n] for n in (0, 1))
         shown, omitted = self._matches(exact, start, end, deadline)
@@ -587,8 +642,9 @@ class TextIndex:
         # One read nearby may also be on screen in the range.
         kept += [m for m in matches if not _overlaps(m, start, end)]
         shown = [self._match(m, start, end, deadline) for m in kept]
-        shown = sorted((m for m in shown if m), key=lambda m: m["start_s"])
-        return shown[:MAX_MATCHES], max(0, len(inside) - MAX_MATCHES)
+        shown = _unite(sorted((m for m in shown if m), key=lambda m: m.first))
+        shown = [self._describe(m, start, end) for m in shown[:MAX_MATCHES]]
+        return shown, max(0, len(inside) - MAX_MATCHES)
 
     def _bridge(self, matches, deadline):
         """Join matches of a line that only looked sharper or softer in between."""
@@ -617,25 +673,49 @@ class TextIndex:
         steps = range(last.last + 1, row.first)
         if len(steps) > _REACH:
             return False
-        ids = [chunk.ids[k] for k in (last.seen, *steps)]
-        crops = self._crops(ids, last.part)
-        if crops is None:
-            return False
-        # Allow for a pointer that passes over the line.
-        known, *parts = crops
-        most = known.shape[0] * known.shape[1] // 20
-        return all(_unlike(known, part) <= most for part in parts)
+        masks = []
+        for k in steps:
+            if self._alike(last, chunk, chunk.ids[k]):
+                masks = []
+                continue
+            known = self._crop(chunk.ids[last.seen], last.part)
+            crop = self._crop(chunk.ids[k], last.part)
+            if known is None or crop is None:
+                return False
+            # A pointer moves on, and other text stays.
+            masks = [*masks[-2:], _differs(known, crop)]
+            if len(masks) == 3 and np.all(masks, axis=0).sum() >= _SAME:
+                return False
+        return True
 
-    def _crops(self, ids, box):
-        """The same part of several frames, or None if one is damaged."""
+    def _crop(self, i, box):
+        """A part of one frame, or None if it is damaged."""
+        picture = self._picture(i)
+        if picture is None:
+            return None
         x0, y0, x1, y1 = self._box(box, 0)
-        crops = []
-        for i in ids:
-            picture = self._pictures([i])[0]
-            if picture is None:
-                return None
-            crops.append(picture[y0:y1, x0:x1].astype(np.int16))
-        return crops
+        return picture[y0:y1, x0:x1].astype(np.int16)
+
+    def _alike(self, row, chunk, i):
+        """Whether frame i shows the matching words of a line, at the same place."""
+        known = self._crop(chunk.ids[row.seen], row.part)
+        crop = self._crop(i, row.part)
+        if known is None or crop is None:
+            return False
+        different = _differs(known, crop).sum()
+        if different < _SAME:
+            return True
+        blank = np.broadcast_to(np.median(known, (0, 1)), known.shape)
+        if different > 0.6 * _differs(known, blank).sum():
+            return False
+        # A letter changed, or only something beside the words.
+        return self._reads(row, self._picture(i), self._box(row.box, 2))
+
+    def _reads(self, row, picture, box):
+        """Read one known place, and compare it with a line."""
+        x0, y0, x1, y1 = box
+        key = normalize(recognize_line(picture[y0:y1, x0:x1], self._scale))
+        return key == row.key or (self._key in row.key and self._key in key)
 
     def _gaps(self, chunk, low, high, start, end):
         """Boxes and times of text-like areas that were not read."""
@@ -652,9 +732,13 @@ class TextIndex:
             rows, columns = np.nonzero(part.any(0))
             samples = np.flatnonzero(part.any((1, 2))) + low
             box = columns.min(), rows.min(), columns.max() + 1, rows.max() + 1
+            first = chunk.stamps[samples[0]]
+            if first >= end:
+                # It may have appeared since the sample before.
+                first = chunk.stamps[max(0, samples[0] - 1)]
             gaps.append(
                 {
-                    "start_s": max(start, chunk.stamps[samples[0]]) / 1e6,
+                    "start_s": max(start, first) / 1e6,
                     "end_s": min(end, chunk.stamps[samples[-1] + 1]) / 1e6,
                     "box": self._box([float(v * _BLOCK) for v in box], 0),
                 }
@@ -673,21 +757,28 @@ class TextIndex:
         ]
 
     def _match(self, match, start, end, deadline):
-        (chunk, row, similar), (later, final, _), moved, readings = match
+        (chunk, row, _), (later, final, _), moved, readings = match
         first, last = chunk.stamps[row.first], later.stamps[final.last + 1]
+        path = {}
         if row.first and first > start and monotonic() < deadline:
-            if _scrolled(chunk, row.first):
-                first = chunk.stamps[self._trace(chunk, row, -1, deadline)]
-            else:
-                first = self._edge(chunk, row, -1, start, deadline)
+            first = self._edge(chunk, row, -1, start, deadline)
+            if first > start and _scrolled(chunk, row.first):
+                known = self._trace(chunk, row, -1, start, deadline, path)
+                if known < row.first:
+                    first = min(first, chunk.stamps[known])
         late = final.last + 2 < len(later.stamps) and later.stamps[final.last] < end
         if late and monotonic() < deadline:
-            if _scrolled(later, final.last + 1):
-                last = later.stamps[self._trace(later, final, 1, deadline) + 1]
-            else:
-                last = self._edge(later, final, 1, end, deadline)
+            last = self._edge(later, final, 1, end, deadline)
+            if last < end and _scrolled(later, final.last + 1):
+                known = self._trace(later, final, 1, end, deadline, path)
+                if known > final.last:
+                    last = max(last, later.stamps[known + 1])
         if last <= start or first > end:
             return None
+        return _Found(first, last, moved, readings, path)
+
+    def _describe(self, found, start, end):
+        first, last, readings = found.first, found.last, found.readings
 
         def distance(reading):
             at = reading[0].stamps[reading[1].seen]
@@ -703,61 +794,64 @@ class TextIndex:
             "box": self._box(row.box, 4),
             "exact": not similar,
         }
-        if moved:
+        if found.moved:
             body["moved"] = True
+        # The words may stay while the rest of the line, or the whole line, changes.
+        others = {}
+        for c, r, _ in sorted(readings, key=lambda f: f[0].stamps[f[1].seen]):
+            a, b = c.stamps[r.whole[0]], c.stamps[r.whole[1] + 1]
+            if r.key != row.key and a < end and b > start:
+                seen = c.stamps[r.seen] / 1e6
+                others.setdefault(r.key, {"text": r.text[:200], "seen_s": seen})
+        if others:
+            body["also"] = list(others.values())[:MAX_ALSO]
+            body["also_omitted"] = max(0, len(others) - MAX_ALSO)
         return body
 
-    def _trace(self, chunk, row, step, deadline):
-        """Follow a line that scrolls. Returns the last sample that shows it."""
-        import cv2
+    def _trace(self, chunk, row, step, limit, deadline, path):
+        """Follow a line that scrolls. Returns the last sample that shows it.
 
-        def gray(k):
-            picture = self._pictures([chunk.ids[k]])[0]
-            if picture is None:
-                return None, None
-            return picture, cv2.cvtColor(picture, cv2.COLOR_RGB2GRAY)
-
-        x0, y0, x1, y1 = self._box(row.box, 0)
-        line = gray(row.seen)[1]
-        if line is None:
-            return row.first if step < 0 else row.last
-        line = line[y0:y1, x0:x1]
+        path receives its place in the samples in between.
+        """
         known = row.first if step < 0 else row.last
+        picture = self._picture(chunk.ids[row.seen])
+        if picture is None:
+            return known
+        x0, y0, x1, y1 = self._box(row.box, 0)
+        line = picture[y0:y1, x0:x1]
         while 0 <= known + step < len(chunk.ids) and monotonic() < deadline:
-            picture, whole = gray(known + step)
+            if (chunk.stamps[known] - limit) * step >= 0:
+                break
+            picture = self._picture(chunk.ids[known + step])
             if picture is None:
                 break
-            scores = cv2.matchTemplate(whole, line, cv2.TM_CCOEFF_NORMED)
-            _, score, _, (x, y) = cv2.minMaxLoc(scores)
+            # Lines scroll up or down far more often than sideways, so look there first.
+            strip = picture[:, x0:x1]
+            _, score, _, (x, y) = _find(strip, line)
+            x += x0
             if score < 0.7:
-                break
+                _, score, _, (x, y) = _find(picture, line)
             # Lines of a log look alike, so read it.
-            x, y = max(0, x - 4), max(0, y - 4)
-            part = picture[y : y + y1 - y0 + 8, x : x + x1 - x0 + 8]
-            read = recognize(np.ascontiguousarray(part), self._scale)
-            if not any(text and normalize(text) == row.key for text, _ in read):
+            if score < 0.7 or not self._reads(
+                row, picture, self._box((x, y, x + x1 - x0, y + y1 - y0), 2)
+            ):
                 break
             known += step
+            path[chunk.stamps[known]] = x, y
         return known
 
     def _edge(self, chunk, row, step, limit, deadline):
         """Find the frame where the text appears (step -1) or disappears (step 1).
 
         Noise and a neighboring cursor can end a state early, so look further while
-        the picture stays alike.
+        the words stay the same.
         """
-        known = self._crops([chunk.ids[row.seen]], row.part)
         at = row.first if step < 0 else row.last
-
-        def alike(i):
-            crops = self._crops([i], row.part)
-            return bool(known and crops) and _unlike(known[0], crops[0]) < 6
-
         for _ in range(_REACH):
             beyond = at + step
             if not 0 <= beyond < len(chunk.ids):
                 return chunk.stamps[0 if step < 0 else -1]
-            if monotonic() > deadline or not alike(chunk.ids[beyond]):
+            if monotonic() > deadline or not self._alike(row, chunk, chunk.ids[beyond]):
                 break
             at = beyond
             if (chunk.stamps[at] - limit) * step >= 0:
@@ -766,15 +860,50 @@ class TextIndex:
         good, bad = chunk.ids[at], chunk.ids[at + step]
         while abs(bad - good) > 1 and monotonic() < deadline:
             middle = (good + bad) // 2
-            if alike(middle):
+            if self._alike(row, chunk, middle):
                 good = middle
             else:
                 bad = middle
         return int(self._times[good if step < 0 else bad])
 
 
-def _unlike(known, other):
-    """Count pixels where a letter seems to differ.
+def _find(picture, line):
+    import cv2
+
+    return cv2.minMaxLoc(cv2.matchTemplate(picture, line, cv2.TM_CCOEFF_NORMED))
+
+
+def _explained(picture, views, shape):
+    """Blocks of a picture that look like the same block of a moved view.
+
+    views are (picture, (dx, dy)). Blocks are compared in quarters, because the edge
+    of a scrolling area can run through one.
+    """
+    import cv2
+
+    height, width = picture.shape[:2]
+    cells = shape[0] * 2, shape[1] * 2
+    size = cells[1] * _BLOCK // 2, cells[0] * _BLOCK // 2
+    smooth = cv2.blur(picture, (4, 4))
+    near = np.ones((17, 17), np.uint8)
+    contrast = cv2.subtract(cv2.dilate(picture, near), cv2.erode(picture, near))
+    limit = np.maximum(12, contrast.max(-1) // 4)
+    explained = np.zeros(cells, bool)
+    for view, (dx, dy) in views:
+        move = np.array([[1, 0, dx], [0, 1, dy]], np.float32)
+        other = cv2.warpAffine(cv2.blur(view, (4, 4)), move, (width, height))
+        known = np.full((height, width), 255, np.uint8)
+        known = cv2.warpAffine(known, move, (width, height))
+        wrong = (cv2.absdiff(smooth, other).max(-1) > limit) | (known < 255)
+        padded = np.zeros(size[::-1], np.uint8)
+        padded[:height, :width] = wrong
+        counts = padded.reshape(cells[0], _BLOCK // 2, cells[1], _BLOCK // 2)
+        explained |= counts.sum((1, 3)) < 3
+    return explained.reshape(shape[0], 2, shape[1], 2).all((1, 3))
+
+
+def _differs(known, other):
+    """Mark pixels where a letter seems to differ.
 
     Averaging small areas removes noise, and a stroke still stands out from it.
     """
@@ -782,7 +911,7 @@ def _unlike(known, other):
 
     contrast = max(_CHANGE, int((known.max((0, 1)) - known.min((0, 1))).max()))
     smooth = cv2.blur((known - other).astype(np.float32), (4, 4))
-    return int((np.abs(smooth).max(-1) > contrast / 4).sum())
+    return np.abs(smooth).max(-1) > contrast / 4
 
 
 def _overlaps(match, start, end):
@@ -834,11 +963,12 @@ def _regions(need, letters):
     for x, y, w, h, _ in stats[1:].tolist():
         columns = letters[y : y + h].any(0)
         left, right = x, x + w
-        # A gap of three flat blocks ends a line.
-        while columns[max(0, left - 3) : left].any():
-            left = max(0, left - 3)
-        while columns[right : right + 3].any():
-            right = min(width, right + 3)
+        # Flat blocks end a line. Large letters have wider gaps.
+        gap = max(3, h)
+        while columns[max(0, left - gap) : left].any():
+            left = max(0, left - gap)
+        while columns[right : right + gap].any():
+            right = min(width, right + gap)
         box = [max(0, y - 2), max(0, left - 1), y + h + 2, right + 1]
         boxes.append([box[0], box[1], min(height, box[2]), min(width, box[3])])
     merged = True
@@ -880,6 +1010,39 @@ def _moves(chunk, a, b):
         if len(near) >= 3 and max(abs(x), abs(y)) >= 8:
             moves.append((x, y, near))
     return moves
+
+
+def _unite(matches):
+    """Join matches that turned out to be one line, now that their times are known."""
+    output = []
+    for match in matches:
+        for other in output:
+            if match.first <= other.last and (
+                _meets(other, match) or _meets(match, other)
+            ):
+                other.last = max(other.last, match.last)
+                other.moved |= match.moved or bool(match.path)
+                other.readings += match.readings
+                other.path |= match.path
+                break
+        else:
+            output.append(match)
+    return output
+
+
+def _meets(match, other):
+    """Whether a line passes through a place where the other was read."""
+    for chunk, row, _ in other.readings:
+        at, (x0, y0, _, y1) = chunk.stamps[row.seen], row.box
+        if not match.first <= at < match.last:
+            continue
+        places = [match.path[at]] if at in match.path else []
+        if not match.path and not match.moved:
+            places = [r.box[:2] for _, r, _ in match.readings]
+        height = (y1 - y0) / 2
+        if any(abs(x - x0) < 2 * height and abs(y - y0) < height for x, y in places):
+            return True
+    return False
 
 
 def _merge(found):

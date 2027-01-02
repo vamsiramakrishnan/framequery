@@ -10,7 +10,7 @@ import sys
 
 import numpy as np
 import pytest
-from framequery import LocalVideos, RequestError, text
+from framequery import LocalVideos, RequestError, overview, text
 from PIL import Image, ImageDraw, ImageFont
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="requires FFmpeg")
@@ -264,6 +264,95 @@ def test_scrolling_down_and_back_hides_nothing(tmp_path, videos):
     assert abs(only(body)["seen_s"] - 3.8) < 0.3
 
 
+def test_a_status_line_under_scrolling_output_is_read(tmp_path, videos):
+    """It is overwritten, while the lines above it scroll."""
+    failed = [
+        "billing",
+        "search",
+        "quota",
+        "login",
+        "upload",
+        "report",
+        "export",
+        "mail",
+    ]
+
+    def console(n):
+        log = [
+            (8, 14 + 22 * i, f"[{n + i:03}] built part {(n + i) * 37}")
+            for i in range(14)
+        ]
+        return page(*log, (8, 330, f"Error: {failed[n]} service stopped"))
+
+    film(tmp_path / "a.mp4", *((console(n), 8) for n in range(8)))
+    finish(videos, "a.mp4", "nothing")
+    for n, name in enumerate(failed):
+        match = only(videos.find_text("a.mp4", f"{name} service"))
+        assert match["start_s"] == pytest.approx(0.8 * n, abs=0.11)
+        assert match["end_s"] == pytest.approx(0.8 * (n + 1), abs=0.11)
+
+
+@pytest.mark.parametrize(
+    ("shown", "other"),
+    [
+        ("Status code: 200", "Status code: 500"),
+        ("Retry attempt 1 of 5 failed", "Retry attempt 2 of 5 failed"),
+        ("Error in line 118 of main.py", "Error in line 178 of main.py"),
+    ],
+)
+def test_a_changed_digit_ends_a_match(tmp_path, videos, shown, other):
+    a, b = page((20, 100, shown)), page((20, 100, other))
+    film(tmp_path / "a.mp4", (a, 20), (b, 20), (a, 20))
+    matches = videos.find_text("a.mp4", shown)["matches"]
+    assert [(m["start_s"], m["end_s"]) for m in matches] == [(0, 2), (4, 6)]
+
+
+def test_other_lines_at_the_same_place_are_listed(tmp_path, videos):
+    names = ["Error: cannot open alpha.txt", "Error: no space left on disk"]
+    film(tmp_path / "a.mp4", *((page((20, 100, name)), 20) for name in names))
+    match = only(videos.find_text("a.mp4", "error"))
+    assert (match["text"], match["start_s"], match["end_s"]) == (names[0], 0, 4)
+    (other,) = match["also"]
+    assert other["text"] == names[1] and 2 <= other["seen_s"] < 4
+    match = only(videos.find_text("a.mp4", "error", end_s=1))
+    assert "also" not in match
+    many = [
+        (page((20, 100, f"Batch job {n * 7919 % 1000} finished")), 5) for n in range(15)
+    ]
+    film(tmp_path / "b.mp4", *many)
+    match = only(videos.find_text("b.mp4", "batch job"))
+    assert len(match["also"]) == 10 and match["also_omitted"] == 4
+
+
+def test_a_spinner_beside_text_does_not_cut_its_times(tmp_path, videos):
+    def busy(n):
+        picture = page((60, 100, "Uploading report"))
+        angle = n * 47
+        ImageDraw.Draw(picture).arc((34, 102, 52, 120), angle, angle + 250, "black", 3)
+        return picture
+
+    film(tmp_path / "a.mp4", (page(*HOME), 13), *((busy(n), 1) for n in range(22)))
+    match = only(videos.find_text("a.mp4", "uploading report"))
+    assert (match["start_s"], match["end_s"]) == (1.3, 3.5)
+
+
+def test_text_that_fades_in_slowly_is_read(tmp_path, videos):
+    shades = [page((20, 100, ERROR), ink=(255 - 2 * n,) * 3) for n in range(100)]
+    film(tmp_path / "a.mp4", *((picture, 1) for picture in shades))
+    assert only(videos.find_text("a.mp4", ERROR))["end_s"] == 10
+
+
+def test_words_larger_than_a_changed_part(tmp_path, videos):
+    for name, points, words in (
+        ("a.mp4", 200, ["OUIT", "QUIT", "QUIT NOW"]),
+        ("b.mp4", 220, ["Now", "Now is", "Now is good"]),
+    ):
+        large = {"size": (1920, 400), "points": points}
+        film(tmp_path / name, *((page((40, 60, w), **large), 15) for w in words))
+        assert only(videos.find_text(name, words[1]))["start_s"] == 1.5
+        assert only(videos.find_text(name, words[2]))["start_s"] == 3
+
+
 def test_typing_is_read_when_it_rests(tmp_path, videos, readings):
     line = "framequery search --all"
     typed = [(page((20, 100, line[:n])), 2) for n in range(len(line))]
@@ -412,6 +501,60 @@ def test_damaged_parts_are_reported_and_the_rest_is_read(tmp_path, videos):
     lost = [u for u in body["unread"] if u.get("damaged")]
     assert lost and body["unread"] == lost
     assert body["matches"][0]["start_s"] == 0
+
+
+def test_ranges_end_before_damage(tmp_path, videos, monkeypatch):
+    shop(tmp_path / "a.mp4")
+    real = overview.Reader.read
+
+    def read(self, ids, *args, **options):
+        if any(i >= 35 for i in ids):
+            raise RequestError("damaged")
+        return real(self, ids, *args, **options)
+
+    monkeypatch.setattr(overview.Reader, "read", read)
+    body = videos.find_text("a.mp4", ERROR, end_s=3.4)
+    assert body["complete"] and body["unread"] == []
+    body = videos.find_text("a.mp4", ERROR)
+    assert body["unread"] == [{"start_s": 3.5, "end_s": 4.3, "damaged": True}]
+
+
+@pytest.mark.parametrize("end", [1.05, 1.2, 1.3, 1.45])
+def test_unread_times_are_in_order(tmp_path, videos, monkeypatch, end):
+    shop(tmp_path / "a.mp4")
+    monkeypatch.setattr(text, "BUDGET_S", 0)
+    for _ in range(9):
+        body = videos.find_text("a.mp4", ERROR, start_s=0.5, end_s=end)
+        for gap in body["unread"]:
+            assert 0.5 <= gap["start_s"] < gap["end_s"] <= end
+        if body["complete"]:
+            return
+    raise AssertionError(body["unread"])
+
+
+def test_old_files_release_their_decoders(tmp_path):
+    shop(tmp_path / "a.mp4")
+    shutil.copy(tmp_path / "a.mp4", tmp_path / "b.mp4")
+    with LocalVideos([tmp_path], max_open=1) as videos:
+        videos.find_text("a.mp4", ERROR)
+        first = next(iter(videos._videos.values()))
+        assert first.text._reader._decoder is not None
+        videos.find_text("b.mp4", ERROR)
+        assert first.text._reader._decoder is None
+        assert only(videos.find_text("a.mp4", ERROR))["start_s"] == 1.3
+
+
+def test_a_decoder_is_not_reused_after_an_error(tmp_path):
+    path = shop(tmp_path / "a.mp4")
+    times = [n * 100_000 for n in range(43)]
+    times[20] += 5_000  # The decoder will disagree.
+    reader = overview.Reader(path, times)
+    next(reader.read([3], SIZE))
+    used = reader._decoder
+    with pytest.raises(RequestError, match="Cannot decode"):
+        next(reader.read([20], SIZE))
+    next(reader.read([3], SIZE))
+    assert reader._decoder is not used
 
 
 def finish_damaged(videos):
