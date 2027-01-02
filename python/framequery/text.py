@@ -1062,26 +1062,34 @@ def _beside(a, b):
     return _level(a, b) and b[0] < a[2] and a[0] < b[2]
 
 
-def _continues(last, row):
-    """Whether two readings have the matching words at about the same place.
-
-    One line can be read with its neighbor, so their boxes are not enough.
-    """
+def _distance(last, row):
+    """How far apart two readings have the matching words, in pixels across."""
     (a, _, b, _), (c, _, d, _) = last.part, row.part
-    height = row.box[3] - row.box[1]
-    return _beside(last.box, row.box) and max(a, c) - min(b, d) < height
+    return max(0, max(a, c) - min(b, d))
 
 
 def _jumps(rows):
     """When and where a line left its place for another one, and arrived there."""
-    lines, jumps = {}, [(-9, 0, 0, 0, 0)]
+    lines, jumps = defaultdict(list), [(-9, 0, 0, 0, 0)]
     for row in rows:
         if len(row.key) >= 6:
-            lines.setdefault(row.key, []).append(row)
+            lines[row.key].append(row)
+
+    def moved(row, others, times, k):
+        """Whether one of the others has the line at another place at that time."""
+        near = others[bisect_left(times, k - 2) : bisect_right(times, k + 2)]
+        return any(not _beside(row.box, other.box) for other in near)
+
     for shown in lines.values():
-        for a, b in pairwise(sorted(shown, key=lambda row: row.first)):
-            if abs(b.first - a.last - 1) <= 2 and not _beside(a.box, b.box):
-                jumps += [(a.last + 1, *a.box), (b.first, *b.box)]
+        # Equal lines can be on screen together, so any of them may have moved.
+        came = sorted(shown, key=lambda row: row.first)
+        left = sorted(shown, key=lambda row: row.last)
+        starts, ends = [row.first for row in came], [row.last + 1 for row in left]
+        for row in shown:
+            if moved(row, left, ends, row.first):
+                jumps.append((row.first, *row.box))
+            if moved(row, came, starts, row.last + 1):
+                jumps.append((row.last + 1, *row.box))
     return np.array(jumps)
 
 
@@ -1198,8 +1206,12 @@ def _unite(matches):
     output = []
     for match in matches:
         for other in output:
-            if match.first <= other.last and (
-                _meets(other, match) or _meets(match, other) or _stays(other, match)
+            if (
+                match.first <= other.last
+                and (
+                    _meets(other, match) or _meets(match, other) or _stays(other, match)
+                )
+                and not _apart(other, match)
             ):
                 other.last = max(other.last, match.last)
                 other.moved |= match.moved
@@ -1218,6 +1230,19 @@ def _stays(match, other):
         a.key == b.key and _beside(a.box, b.box)
         for _, a, _ in match.readings
         for _, b, _ in other.readings
+    )
+
+
+def _apart(match, other):
+    """Whether the words were read at the same time at two places side by side."""
+    return any(
+        c is chunk
+        and a.first <= b.seen <= a.last
+        and _level(a.box, b.box)
+        and not _beside(a.box, b.box)
+        for first, second in ((match, other), (other, match))
+        for c, a, _ in first.readings
+        for chunk, b, _ in second.readings
     )
 
 
@@ -1250,10 +1275,10 @@ def _meets(match, other):
         places += [
             r.box[:2]
             for c, r, _ in match.readings
-            if c is chunk and r.first <= row.seen <= r.last and _continues(r, row)
+            if c is chunk and r.first <= row.seen <= r.last
         ]
         if not match.path and not match.moved:
-            places = [r.box[:2] for _, r, _ in match.readings if _continues(r, row)]
+            places = [r.box[:2] for _, r, _ in match.readings]
         height = (y1 - y0) / 2
         if any(abs(x - x0) < 2 * height and abs(y - y0) < height for x, y in places):
             return True
@@ -1287,19 +1312,16 @@ def _merge(found):
             bands = _band(row.box[1] - height / 2), _band(row.box[1] + height / 2)
             for band in range(bands[0], bands[1] + 1):
                 near.update(latest(places[band], begins))
-        for n in sorted(near):
-            match = near[n]
+        choices = []
+        for n, match in near.items():
             earlier, last, _ = match[1]
             x, y = row.box[0] - last.box[0], row.box[1] - last.box[1]
             same = words == last.key.translate(_ALIKE)
             held = same or not row.alone[0]
-            if held and begins <= _ends(match) and _continues(last, row):
-                # A line that slides by is still beside its last place.
-                old = match[0][1]
-                ahead = [row.box[side] - old.box[side] for side in (0, 2)]
-                match[2] |= row.key == old.key and min(map(abs, ahead)) > height
-                break
-            if (
+            if held and begins <= _ends(match) and _beside(last.box, row.box):
+                # A line can be read with its neighbor. Then the words tell which it is.
+                choices.append((_distance(last, row), n, False))
+            elif (
                 same
                 and earlier is chunk
                 and any(
@@ -1311,8 +1333,15 @@ def _merge(found):
                     for a, b, dx, dy, _ in chunk.shifts
                 )
             ):
-                match[2] = True
-                break
+                choices.append((0, n, True))
+        if choices:
+            _, n, scrolled = min(choices)
+            match = near[n]
+            # A line that slides by is still beside its last place.
+            old = match[0][1]
+            ahead = [row.box[side] - old.box[side] for side in (0, 2)]
+            slid = row.key == old.key and min(map(abs, ahead)) > height
+            match[2] |= scrolled or slid
         else:
             n, match = len(matches), [item, item, False, [], {}]
             matches.append(match)

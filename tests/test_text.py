@@ -692,6 +692,55 @@ def test_equal_words_side_by_side_have_their_own_times(tmp_path, videos, x, inst
     assert times == {False: (0, 2), True: (0, 5)} and len(matches) == 2
 
 
+@pytest.mark.parametrize(
+    "query,lines",
+    [
+        (
+            "to the server",
+            ("a.txt to the server", "quarterly-report-final.pdf to the server"),
+        ),
+        (
+            "firefox",
+            [
+                f"{t} - Firefox"
+                for t in ("Inbox", "How to record a screen on Linux", "Cart")
+            ]
+            * 2,
+        ),
+    ],
+)
+def test_words_stay_when_the_start_of_their_line_changes(
+    tmp_path, videos, query, lines
+):
+    film(tmp_path / "a.mp4", *[(page((20, 60, line)), 20) for line in lines])
+    match = only(finish(videos, "a.mp4", query))
+    assert (match["start_s"], match["end_s"]) == (0, 2 * len(lines))
+
+
+@pytest.mark.parametrize(
+    "words,count",
+    [
+        (("alpha", "bravo", "ok", "ok", "delta"), 5),
+        # Identical lines that move together can count as one.
+        (("refused", "331 failed", "881 ok", "ok", "ok", "306 failed"), 5),
+    ],
+)
+def test_lines_of_a_list_that_moves_up_have_their_own_times(
+    tmp_path, videos, words, count
+):
+    def shown(n):
+        lines = [f"Payment {word}" for word in words[n:]]
+        return page(*[(40, 60 + 40 * k, line) for k, line in enumerate(lines)])
+
+    film(tmp_path / "a.mp4", *[(shown(n), 10) for n in range(len(words))])
+    matches = finish(videos, "a.mp4", "payment")["matches"]
+    times = {m["text"]: (m["start_s"], m["end_s"]) for m in matches}
+    for n, word in enumerate(words):
+        if word != "ok":
+            assert times[f"Payment {word}"] == (0, n + 1)
+    assert len(matches) >= count
+
+
 def test_a_counter_that_is_pushed_down_is_not_split_at_each_number(tmp_path, videos):
     def screen(n):
         lines = [f"Installed package {k * 371 % 997}" for k in range((n + 1) // 4)]
