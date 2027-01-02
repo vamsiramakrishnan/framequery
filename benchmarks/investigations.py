@@ -194,13 +194,31 @@ def transitions(telemetry):
     return out
 
 
+def tool_body(reply):
+    """Decode a tool reply, restoring each picture to its row."""
+    if reply.isError:
+        raise ValueError(reply.content[0].text)
+    if reply.structuredContent is not None:
+        return reply.structuredContent
+    images = [b.data for b in reply.content if b.type == "image"]
+
+    def restore(value):
+        if isinstance(value, list):
+            return [restore(v) for v in value]
+        if not isinstance(value, dict):
+            return value
+        row = {k: restore(v) for k, v in value.items() if k != "image"}
+        if "image" in value:
+            row["png_base64"] = images[value["image"]["index"] - 1]
+        return row
+
+    return restore(json.loads(reply.content[0].text))
+
+
 async def investigate(client, case):
     # The same tool policy runs against both backends. No labels guide the actions.
     async def call(name, **args):
-        response = await client.call_tool(name, args)
-        if response.isError:
-            raise ValueError(response.content[0].text)
-        return response.structuredContent
+        return tool_body(await client.call_tool(name, args))
 
     sources = (await call("recordings", **INTERVAL))["segments"]
     if case == "receiving":
@@ -252,7 +270,9 @@ async def investigate(client, case):
                         raise ValueError("Camera drift")
                 found.append([ep, frame])
             follow.update({name: [events[0][0]] for name in names})
-    photos = (await call("evidence", **INTERVAL, frames=follow, images=True))["rows"]
+    photos = (
+        await call("evidence", **INTERVAL, frames=follow, images=True, max_side=0)
+    )["rows"]
     for name, images in photos.items():
         refs = {r["frame"]: r["rgb_sha256"] for r in rows[name]}
         for row in images:

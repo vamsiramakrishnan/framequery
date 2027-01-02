@@ -14,7 +14,7 @@ import torch
 from framequery import Corpus, EvidenceCache, Investigator
 from framequery.agent import create_server
 from gripper import windows
-from investigations import HandCache, digest, media, transitions
+from investigations import HandCache, digest, media, tool_body, transitions
 from mcp.shared.memory import create_connected_server_and_client_session
 from multicam import VIEWS
 
@@ -101,10 +101,7 @@ async def run(root, mode):
             setup = perf_counter() - start
 
             async def call(tool, **args):
-                reply = await client.call_tool(tool, args)
-                if reply.isError:
-                    raise RuntimeError(reply.content[0].text)
-                return reply.structuredContent
+                return tool_body(await client.call_tool(tool, args))
 
             for a, b, kind in QUESTIONS:
                 t = perf_counter()
@@ -112,9 +109,9 @@ async def run(root, mode):
                 # Sample the center of a 20 ms display interval to absorb rounding of telemetry.
                 times = [r["time_us"] + 10_000 for r in hits]
                 views = (await call("views_at", times_us=times))["views"]
-                photos = (await call("views_at", times_us=times[:1], images=True))[
-                    "views"
-                ]
+                photos = (
+                    await call("views_at", times_us=times[:1], images=True, max_side=0)
+                )["views"]
                 for stamp, view in zip(times, views, strict=True):
                     for camera in VIEWS:
                         (row,) = view[camera]

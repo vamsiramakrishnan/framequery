@@ -15,6 +15,7 @@ from itertools import groupby
 from pathlib import Path
 
 from .catalog import _box, _frame, _number, _text
+from .errors import RequestError
 
 
 @dataclass(frozen=True)
@@ -45,7 +46,7 @@ def _vector(values):
     v = [_number(x, "embedding coordinate") for x in values]
     scale = max(map(abs, v), default=0)
     if not scale:
-        raise ValueError("Expected a finite nonzero embedding")
+        raise RequestError("Expected a finite nonzero embedding")
     # Scaling first also handles subnormal coordinates and norms above DBL_MAX.
     v = [x / scale for x in v]
     length = math.hypot(*v)
@@ -124,13 +125,16 @@ def _hit(row):
     return data
 
 
-def _check_width(db, model, size):
+def _check_width(db, model, size, scope=()):
+    # Within a scope, hidden sources must not affect the outcome.
     entry = db.execute(
-        "SELECT width FROM track_sources WHERE model=? AND width IS NOT NULL LIMIT 1",
-        (model,),
+        "SELECT width FROM track_sources WHERE model=? AND width IS NOT NULL"
+        + (" AND source_id IN (SELECT value FROM json_each(?))" if scope else "")
+        + " LIMIT 1",
+        (model, *scope),
     ).fetchone()
     if entry and size is not None and size != entry[0]:
-        raise ValueError("Inconsistent embedding dimensions for model")
+        raise RequestError("Inconsistent embedding dimensions for model")
 
 
 class TrackIndex:
@@ -260,7 +264,7 @@ class TrackIndex:
         hits, seen = [], set()
         scope = _scope(source_ids)
         with self._db() as db:
-            _check_width(db, self.model, len(v))
+            _check_width(db, self.model, len(v), scope)
             rows = db.execute(
                 """
                 SELECT track_id, source_id, camera, frame, time_us, label, bbox, cosine(vector,?1) AS score
@@ -303,7 +307,7 @@ class TrackIndex:
         threshold = _number(min_score, "min_score")
         margin = _number(margin, "margin")
         if not -1 <= threshold <= 1 or not 0 <= margin <= 2:
-            raise ValueError("Invalid cosine threshold or ambiguity margin")
+            raise RequestError("Invalid cosine threshold or ambiguity margin")
         best = defaultdict(dict)
         scope = _scope(source_ids)
         with self._db() as db:

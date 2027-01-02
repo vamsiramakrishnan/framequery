@@ -14,6 +14,7 @@ from threading import RLock
 from ._native import fingerprint, plan_batches
 from .catalog import pipeline_fingerprint
 from .corpus import _events
+from .errors import FrameIndexError, RequestError
 from .index import file_token
 from .remote import GCSReader
 
@@ -26,6 +27,63 @@ def _json(value):
     return json.dumps(
         value, allow_nan=False, sort_keys=True, separators=(",", ":")
     ).encode()
+
+
+def _view(images, crop, max_side):
+    """Validate picture options. None means native pixels."""
+    if crop is None and max_side is None:
+        return None
+    if not images:
+        raise RequestError("crop and max_side only apply when images are requested")
+    if crop is not None:
+        crop = list(crop)
+        if (
+            len(crop) != 4
+            or any(type(x) is not int for x in crop)
+            or not (0 <= crop[0] < crop[2] and 0 <= crop[1] < crop[3])
+        ):
+            raise RequestError(
+                "crop must be four integers [left, top, right, bottom] in source "
+                "pixels with left < right and top < bottom"
+            )
+    if max_side is not None and (type(max_side) is not int or max_side < 1):
+        raise RequestError("max_side must be a positive integer")
+    return [crop, max_side]
+
+
+def _render(image, view):
+    """Crop in source pixels, then shrink so the longest side fits. Never enlarge."""
+    import torch
+
+    height, width = image.shape[1:]
+    crop, max_side = view
+    x0, y0, x1, y1 = crop or (0, 0, width, height)
+    if x1 > width or y1 > height:
+        raise RequestError(
+            f"crop {crop} extends past the {width}x{height} frame "
+            "(coordinates are left, top, right, bottom)"
+        )
+    image = image[:, y0:y1, x0:x1]
+    longest = max(image.shape[1:])
+    if max_side is not None and longest > max_side:
+        size = [max(1, round(n * max_side / longest)) for n in image.shape[1:]]
+        image = (
+            torch.nn.functional.interpolate(
+                image[None].float(),
+                size,
+                mode="bilinear",
+                align_corners=False,
+                antialias=True,
+            )[0]
+            .round()
+            .clamp(0, 255)
+            .to(torch.uint8)
+        )
+    return image, {
+        "width": image.shape[2],
+        "height": image.shape[1],
+        "crop": [x0, y0, x1, y1],
+    }
 
 
 class Investigator:
@@ -81,6 +139,8 @@ class Investigator:
         )
         self._executor, self._max_sources = executor, max_sources
         self._readers = OrderedDict()
+        # File tokens whose digest the owner of this instance already checked.
+        self._verified = {}
         self._lock = RLock()
         self._counts = {"decoded": 0, "inferred": 0, "reused": 0, "opened": 0}
         self._model = (
@@ -105,6 +165,20 @@ class Investigator:
         with self._lock:
             return self._counts.copy()
 
+    @property
+    def active(self):
+        """Number of open decoders."""
+        with self._lock:
+            return len(self._readers)
+
+    def extent(self, source_id):
+        """Frame count and seconds of a recording whose decoder is open."""
+        with self._lock:
+            for s, (decoder, _, _, origin) in self._readers.items():
+                if s.source_id == source_id:
+                    return len(decoder), decoder.metadata.end_stream_seconds - origin
+        raise ValueError("Recording is not open")
+
     def _scope(self, start_us, end_us):
         rows = self.corpus.find(
             self.site,
@@ -115,7 +189,7 @@ class Investigator:
             max_results=self._max_sources,
         )
         if len(rows) > self._max_sources:
-            raise ValueError("Narrow the investigation interval")
+            raise RequestError("Too many recordings. Narrow the investigation interval")
         return {row.source_id: row for row in rows}
 
     def segments(self, start_us, end_us):
@@ -139,7 +213,7 @@ class Investigator:
     def events(self, start_us, end_us, kind):
         """Look up indexed telemetry events on permitted recordings without opening video."""
         if self.event_log is None:
-            raise ValueError("No event log configured")
+            raise RequestError("No event log configured")
         return _events(
             self.event_log,
             self._scope(start_us, end_us).values(),
@@ -180,7 +254,10 @@ class Investigator:
                 if mapping.uri != s.uri or mapping.generation != s.generation:
                     raise ValueError("Frame map is for a different object version")
                 stream = mapping.reader(ids, credentials=self._credentials)
-        elif bytes(fingerprint(Path(s.uri))).hex() != s.generation:
+        elif (
+            self._verified.get(s) != token
+            and bytes(fingerprint(Path(s.uri))).hex() != s.generation
+        ):
             raise ValueError("Local content differs from catalog generation")
         try:
             decoder = VideoDecoder(
@@ -208,46 +285,78 @@ class Investigator:
         self._counts["opened"] += 1
         return self._readers[s]
 
-    def inspect(self, start_us, end_us, frames, *, detect=False, images=False):
-        """Read zero-based IDs per source. Keep duplicates and return exact PTS and RGB receipts."""
+    def _budget(self, count, images):
+        limit = min(self._max_frames, 8) if images else self._max_frames
+        if count > limit:
+            kind = "images" if images else "frames"
+            raise RequestError(
+                f"Requested {count} {kind}. One call returns at most {limit}"
+            )
+
+    def inspect(
+        self,
+        start_us,
+        end_us,
+        frames,
+        *,
+        detect=False,
+        images=False,
+        crop=None,
+        max_side=None,
+    ):
+        """Read zero-based IDs per source. Keep duplicates and return exact PTS and RGB receipts.
+
+        Pictures hold native pixels unless crop or max_side is set. rgb_sha256
+        always describes the complete source frame.
+        """
         if detect and self._detector is None:
-            raise ValueError("No detector configured")
+            raise RequestError("No detector configured")
+        view = _view(images, crop, max_side)
         if not frames or any(not ids for ids in frames.values()):
-            raise ValueError("Empty request")
-        count = sum(map(len, frames.values()))
-        if count > self._max_frames or (images and count > 8):
-            raise ValueError("Frame budget exceeded")
+            raise RequestError("Request at least one frame for each recording")
+        self._budget(sum(map(len, frames.values())), images)
         sources = self._scope(start_us, end_us)
-        if not frames.keys() <= sources.keys():
-            raise ValueError("Source unavailable in this scope")
+        if unknown := sorted(frames.keys() - sources.keys()):
+            # Same text for a forbidden and a nonexistent source.
+            raise RequestError(
+                f"No recording named {unknown[0]!r} in this scope and interval. "
+                "List recordings for valid names"
+            )
         if any(
             type(i) is not int or not 0 <= i < 2**63
             for ids in frames.values()
             for i in ids
         ):
-            raise ValueError("Invalid display index")
+            raise RequestError("Frame numbers must be nonnegative integers")
         with self._lock:
             return {
-                key: self._inspect(sources[key], ids, start_us, end_us, detect, images)
+                key: self._inspect(
+                    sources[key], ids, start_us, end_us, detect, images, view
+                )
                 for key, ids in frames.items()
             }
 
-    def at_times(self, times_us, *, cameras=None, detect=False, images=False):
+    def at_times(
+        self,
+        times_us,
+        *,
+        cameras=None,
+        detect=False,
+        images=False,
+        crop=None,
+        max_side=None,
+    ):
         """Gather all overlapping views for each global timestamp, including explicit gaps."""
         times = list(times_us)
         names = self.cameras if cameras is None else tuple(dict.fromkeys(cameras))
-        if (
-            not times
-            or not names
-            or not set(names) <= set(self.cameras)
-            or any(type(t) is not int for t in times)
-        ):
-            raise ValueError("Invalid times or camera scope")
+        if not times or any(type(t) is not int for t in times):
+            raise RequestError("Expected one or more times in integer microseconds")
+        if not names or not set(names) <= set(self.cameras):
+            raise RequestError(f"Permitted cameras: {', '.join(self.cameras)}")
         if detect and self._detector is None:
-            raise ValueError("No detector configured")
-        limit = min(self._max_frames, 8) if images else self._max_frames
-        if len(times) * len(names) > limit:
-            raise ValueError("Frame budget exceeded")
+            raise RequestError("No detector configured")
+        view = _view(images, crop, max_side)
+        self._budget(len(times) * len(names), images)
         sources = self._scope(min(times), max(times) + 1)
         results = [{camera: [] for camera in names} for _ in times]
         routes = {}
@@ -257,8 +366,7 @@ class Investigator:
                 continue
             positions = [j for j, t in enumerate(times) if s.start_us <= t < s.end_us]
             count += len(positions)
-            if count > limit:
-                raise ValueError("Overlapping sources exceed frame budget")
+            self._budget(count, images)
             if positions:
                 routes[key] = positions
         with self._lock:
@@ -266,13 +374,15 @@ class Investigator:
                 s = sources[key]
                 offsets = [times[j] - s.start_us for j in positions]
                 views = self._inspect(
-                    s, offsets, s.start_us, s.end_us, detect, images, by_time=True
+                    s, offsets, s.start_us, s.end_us, detect, images, view, by_time=True
                 )
-                for j, view in zip(positions, views, strict=True):
-                    results[j][s.camera].append(view)
+                for j, row in zip(positions, views, strict=True):
+                    results[j][s.camera].append(row)
         return results
 
-    def _inspect(self, s, ids, start_us, end_us, detect, images, *, by_time=False):
+    def _inspect(
+        self, s, ids, start_us, end_us, detect, images, view, *, by_time=False
+    ):
         from torchvision.io import encode_png
 
         remote = s.uri.startswith("gs://")
@@ -294,6 +404,8 @@ class Investigator:
                     self._model if detect else None,
                     images,
                     by_time,
+                    # Native pictures keep the identity of earlier receipts.
+                    *([view] if view else []),
                 ]
             )
         )
@@ -314,14 +426,28 @@ class Investigator:
         if missing:
             decoder, _, _, origin = self._reader(s, [] if by_time else missing, token)
             if not by_time and missing[-1] >= len(decoder):
-                raise IndexError("Frame outside recording")
+                raise FrameIndexError(
+                    f"Frame {missing[-1]} is out of range. {s.source_id} has "
+                    f"{len(decoder)} frames, numbered 0 to {len(decoder) - 1}"
+                )
+            end = decoder.metadata.end_stream_seconds
+            if by_time and end is not None and origin + missing[-1] / 1e6 >= end:
+                # The decoder is healthy. Do not let it fail and be reopened.
+                raise RequestError("No presentation interval covers requested time")
             for batch, _ in plan_batches([missing], self._batch):
-                if by_time:
-                    fb = decoder.get_frames_played_at([origin + i / 1e6 for i in batch])
-                elif batch[-1] - batch[0] + 1 == len(batch):
-                    fb = decoder.get_frames_in_range(batch[0], batch[-1] + 1)
-                else:
-                    fb = decoder.get_frames_at(batch)
+                try:
+                    if by_time:
+                        fb = decoder.get_frames_played_at(
+                            [origin + i / 1e6 for i in batch]
+                        )
+                    elif batch[-1] - batch[0] + 1 == len(batch):
+                        fb = decoder.get_frames_in_range(batch[0], batch[-1] + 1)
+                    else:
+                        fb = decoder.get_frames_at(batch)
+                except RuntimeError:
+                    # A failed decoder can return a later frame on the next call.
+                    self._drop(s)
+                    raise
                 self._counts["decoded"] += len(batch)
                 for i, image, pts, duration in zip(
                     batch,
@@ -349,7 +475,9 @@ class Investigator:
                         <= row["time_us"]
                         < min(end_us, s.end_us)
                     ):
-                        raise ValueError("Frame outside investigation interval")
+                        raise RequestError(
+                            "Frame outside the requested investigation interval"
+                        )
                     if by_time:
                         row["requested_us"] = s.start_us + i
                         if (
@@ -357,10 +485,12 @@ class Investigator:
                             <= row["requested_us"]
                             < s.start_us + math.ceil((pts + duration - origin) * 1e6)
                         ):
-                            raise ValueError(
+                            raise RequestError(
                                 "No presentation interval covers requested time"
                             )
                     if images:
+                        if view:
+                            image, row["image"] = _render(image, view)
                         row["png_base64"] = base64.b64encode(
                             encode_png(image.contiguous(), compression_level=1).numpy()
                         ).decode("ascii")
@@ -375,7 +505,7 @@ class Investigator:
             not max(start_us, s.start_us) <= r["time_us"] < min(end_us, s.end_us)
             for r in rows.values()
         ):
-            raise ValueError("Frame outside investigation interval")
+            raise RequestError("Frame outside the requested investigation interval")
         if self._cache is not None:
             self._cache.put_many([(f"{key}/{i}", _json(rows[i])) for i in missing])
         if self.hot_indexes is not None:
@@ -389,13 +519,13 @@ class Investigator:
             or type(k) is not int
             or not 1 <= k <= self._max_frames
         ):
-            raise ValueError("No search pool or invalid result limit")
+            raise RequestError("No search pool or invalid result limit")
         s = self._scope(start_us, end_us).get(source_id)
         if s is None or start_us > s.start_us or end_us < s.end_us:
-            raise ValueError("Search requires a complete permitted recording")
+            raise RequestError("Search requires a complete permitted recording")
         index = self.hot_indexes.open(s)
         if index is None:
-            raise ValueError("Recording has no available index")
+            raise RequestError("Recording has no available index")
         return [
             {
                 "source_id": source_id,
@@ -411,7 +541,7 @@ class Investigator:
     ):
         """Rank scoped observations, optionally checking each candidate before selecting k."""
         if self.tracks is None or not 1 <= k <= self._max_frames:
-            raise ValueError("Missing track index or invalid result limit")
+            raise RequestError("Missing track index or invalid result limit")
         return self.tracks.search(
             embedding,
             k=k,
@@ -425,7 +555,7 @@ class Investigator:
     def related_views(self, start_us, end_us, track_id, *, max_gap_us, min_score):
         """Return scoped cross-camera candidates, including ambiguous links."""
         if self.tracks is None:
-            raise ValueError("No track index configured")
+            raise RequestError("No track index configured")
         hits = self.tracks.links(
             track_id,
             start_us=start_us,
@@ -435,5 +565,5 @@ class Investigator:
             source_ids=list(self._scope(start_us, end_us)),
         )
         if len(hits) > self._max_frames:
-            raise ValueError("Narrow the association interval")
+            raise RequestError("Narrow the association interval")
         return hits

@@ -4,14 +4,18 @@ import asyncio
 import base64
 import hashlib
 import io
+import json
 import shutil
 import subprocess
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
+import torch
 from framequery.agent import create_server
 from framequery.corpus import Corpus, Segment
+from framequery.errors import RequestError
 from framequery.evidence_cache import EvidenceCache
 from framequery.investigate import Investigator
 from framequery.tracks import Observation, TrackIndex
@@ -104,6 +108,21 @@ class Detector:
     def __call__(self, images):
         self.frames += len(images)
         return [[{"sum": int(row.sum())}] for row in images]
+
+
+def read_reply(result):
+    """Rebuild rows from an image reply as a client would: JSON text, then image blocks."""
+    assert not result.isError, result.content[0].text
+    images = [b for b in result.content if b.type == "image"]
+    assert all(b.mimeType == "image/png" for b in images)
+    # Clients that prefer structuredContent would hide the pictures.
+    assert not images or result.structuredContent is None
+    assert all(len(b.text) < 4000 for b in result.content if b.type == "text")
+    body = json.loads(result.content[0].text)
+    for rows in body["rows"].values():
+        for row in rows:
+            row["png_base64"] = images[row["image"]["index"] - 1].data
+    return body, images
 
 
 def check_pixels(row, reference):
@@ -261,8 +280,8 @@ def test_mcp_discovery_search_evidence_and_sanitized_errors(
                     "detect": True,
                 },
             )
-            assert not result.isError
-            row = result.structuredContent["rows"]["visible"][0]
+            body, _ = read_reply(result)
+            row = body["rows"]["visible"][0]
             check_pixels(
                 row,
                 VideoDecoder(recording.uri, num_ffmpeg_threads=2).get_frames_at([2]),
@@ -478,3 +497,222 @@ def test_telemetry_join_before_decode(tmp_path, corpus, recording):
         pytest.raises(ValueError, match="Narrow"),
     ):
         engine.events(START, END, "door")
+
+
+def png(row):
+    return Image.open(io.BytesIO(base64.b64decode(row["png_base64"], validate=True)))
+
+
+def test_crop_and_resize_keep_source_receipt(corpus, recording, cache):
+    reference = VideoDecoder(recording.uri, num_ffmpeg_threads=2).get_frames_at([3])
+    frames = {"visible": [3]}
+    with Investigator(corpus, **SCOPE, cache=cache) as agent:
+        full = agent.inspect(START, END, frames, images=True)["visible"][0]
+        check_pixels(full, reference)
+        crop = agent.inspect(START, END, frames, images=True, crop=(10, 4, 42, 20))
+        crop = crop["visible"][0]
+        expected = reference.data[0][:, 4:20, 10:42].permute(1, 2, 0).contiguous()
+        assert png(crop).size == (32, 16)
+        assert png(crop).tobytes() == expected.numpy().tobytes()
+        assert crop["image"] == {"width": 32, "height": 16, "crop": [10, 4, 42, 20]}
+        # The receipt always describes the complete source frame.
+        assert crop["rgb_sha256"] == full["rgb_sha256"]
+        assert (crop["width"], crop["height"]) == (96, 64)
+
+        small = agent.at_times([START + 300_000], images=True, max_side=48)
+        small = small[0]["dock"][0]
+        assert png(small).size == (48, 32)
+        assert small["image"] == {"width": 48, "height": 32, "crop": [0, 0, 96, 64]}
+        average = reference.data[0].float().mean((1, 2))
+        shown = torch.from_numpy(np.array(png(small))).float().mean((0, 1))
+        assert (average - shown).abs().max() < 2
+        # Never enlarge, and never serve one view from another view's cache entry.
+        large = agent.inspect(START, END, frames, images=True, max_side=4000)
+        assert png(large["visible"][0]).size == (96, 64)
+        for args, size in [({}, (96, 64)), ({"crop": (10, 4, 42, 20)}, (32, 16))]:
+            row = agent.inspect(START, END, frames, images=True, **args)["visible"][0]
+            assert png(row).size == size
+        for args in (
+            {"crop": (0, 0, 97, 64)},
+            {"crop": (5, 5, 5, 9)},
+            {"crop": (0, 0, 8)},
+            {"crop": (0.0, 0, 8, 8)},
+            {"max_side": 0},
+            {"max_side": True},
+        ):
+            with pytest.raises(RequestError):
+                agent.inspect(START, END, frames, images=True, **args)
+        with pytest.raises(RequestError, match="images"):
+            agent.inspect(START, END, frames, max_side=40)
+
+
+def test_mcp_images_are_image_blocks_and_duplicates_share_one(corpus, recording):
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    async def exercise(agent):
+        async with create_connected_server_and_client_session(
+            create_server(agent)
+        ) as client:
+            args = {"start_us": START, "end_us": END, "images": True}
+            result = await client.call_tool(
+                "evidence", {**args, "frames": {"visible": [9, 1, 9]}}
+            )
+            body, images = read_reply(result)
+            rows = body["rows"]["visible"]
+            assert [r["frame"] for r in rows] == [9, 1, 9]
+            assert [r["image"]["index"] for r in rows] == [1, 2, 1]
+            assert len(images) == 2
+            decoder = VideoDecoder(recording.uri, num_ffmpeg_threads=2)
+            check_pixels(rows[1], decoder.get_frames_at([1]))
+            result = await client.call_tool(
+                "evidence",
+                {**args, "frames": {"visible": [1]}, "crop": [0, 0, 32, 32]},
+            )
+            body, _ = read_reply(result)
+            assert png(body["rows"]["visible"][0]).size == (32, 32)
+            # Metadata replies still carry structured rows for programs.
+            plain = await client.call_tool(
+                "evidence", {**args, "images": False, "frames": {"visible": [1]}}
+            )
+            assert plain.structuredContent == json.loads(plain.content[0].text)
+            assert len(plain.content) == 1
+
+    with Investigator(corpus, **SCOPE) as agent:
+        asyncio.run(exercise(agent))
+
+
+def test_mcp_errors_tell_the_agent_what_to_change(corpus, recording):
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    span = {"start_us": START, "end_us": END}
+
+    async def exercise(agent):
+        async with create_connected_server_and_client_session(
+            create_server(agent)
+        ) as client:
+
+            async def error(tool, **args):
+                result = await client.call_tool(tool, args)
+                assert result.isError
+                text = result.content[0].text
+                assert "Evidence unavailable" in text
+                assert "private-source" not in text and recording.uri not in text
+                return text
+
+            text = await error("recordings", start_us=END, end_us=START)
+            assert "half-open interval" in text
+            text = await error("evidence", **span, frames={"visible": [0] * 11})
+            assert "11" in text and "10" in text
+            text = await error(
+                "evidence", **span, frames={"visible": list(range(9))}, images=True
+            )
+            assert "at most 8" in text
+            text = await error("evidence", **span, frames={"visible": [12]})
+            assert "12 frames" in text and "0 to 11" in text
+            text = await error("evidence", **span, frames={"visible": [0]}, detect=True)
+            assert "detector" in text
+            text = await error(
+                "evidence",
+                **span,
+                frames={"visible": [0]},
+                images=True,
+                crop=[0, 0, 200, 64],
+            )
+            assert "96x64" in text
+            # A forbidden recording reads exactly like a nonexistent one.
+            hidden = await error("evidence", **span, frames={"hidden": [0]})
+            absent = await error("evidence", **span, frames={"absent": [0]})
+            assert hidden.replace("hidden", "absent") == absent
+            assert "recordings" in absent
+            # Picture options without pictures are a mistake, not a no-op.
+            for option in ({"crop": [0, 0, 8, 8]}, {"max_side": -4}):
+                frames = {"visible": [0]}
+                text = await error("evidence", **span, frames=frames, **option)
+                assert "images" in text
+            # A camera outside the allowlist is refused without naming others.
+            text = await error("views_at", times_us=[START], cameras=["office"])
+            assert "dock" in text
+
+    with Investigator(corpus, **SCOPE, max_frames=10) as agent:
+        asyncio.run(exercise(agent))
+
+
+def test_track_errors_do_not_reveal_hidden_recordings(corpus, tmp_path):
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    tracks = TrackIndex(tmp_path / "db", model="v1")
+    row = Observation(1, START + 100_000, "box", (0, 0, 20, 20), (1, 0, 0))
+    tracks.publish("hidden", "office", [row])
+
+    async def exercise(agent):
+        async with create_connected_server_and_client_session(
+            create_server(agent)
+        ) as client:
+            span = {"start_us": START, "end_us": END}
+            search = {**span, "embedding": [1, 0]}
+            result = await client.call_tool("search_tracks", search)
+            assert not result.isError
+            assert result.structuredContent["candidates"] == []
+            tracks.publish("visible", "dock", [row])
+            result = await client.call_tool("search_tracks", search)
+            assert result.isError and "dimensions" in result.content[0].text
+            result = await client.call_tool(
+                "related_views",
+                {**span, "track_id": "x", "max_gap_us": -1, "min_score": 0.5},
+            )
+            assert result.isError and "nonnegative" in result.content[0].text
+            result = await client.call_tool(
+                "search_tracks", {**search, "embedding": [1, 0, 0], "start_us": -5}
+            )
+            assert result.isError and "nonnegative" in result.content[0].text
+
+    with Investigator(corpus, **SCOPE, tracks=tracks) as agent:
+        asyncio.run(exercise(agent))
+
+
+def test_pictures_across_cameras_and_recordings(corpus, recording):
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    corpus.publish(
+        [
+            replace(recording, source_id="second", camera="side"),
+            replace(recording, source_id="later", start_us=END, end_us=2 * END - START),
+        ]
+    )
+    times = [START + 300_000, END + 300_000]
+    reference = VideoDecoder(recording.uri, num_ffmpeg_threads=2).get_frames_at([3])
+    expected = reference.data[0].permute(1, 2, 0).contiguous().numpy().tobytes()
+
+    async def exercise(agent):
+        async with create_connected_server_and_client_session(
+            create_server(agent)
+        ) as client:
+            result = await client.call_tool(
+                "views_at", {"times_us": times[:1], "images": True}
+            )
+            assert not result.isError, result.content[0].text
+            (views,) = json.loads(result.content[0].text)["views"]
+            assert views["dock"][0]["image"]["width"] == 96
+            assert views["side"][0]["image"]["width"] == 96
+
+    with Investigator(corpus, site="warehouse", cameras=["dock", "side"]) as agent:
+        native = agent.at_times(times, images=True)
+        small = agent.at_times(times, images=True, crop=(0, 0, 64, 64), max_side=32)
+        for views, size in ((native, (96, 64)), (small, (32, 32))):
+            rows = [views[0]["dock"][0], views[0]["side"][0], views[1]["dock"][0]]
+            assert [r["source_id"] for r in rows] == ["visible", "second", "later"]
+            assert all(png(r).size == size for r in rows)
+        assert png(native[0]["side"][0]).tobytes() == expected
+        asyncio.run(exercise(agent))
+
+
+def test_time_past_the_video_keeps_the_decoder(tmp_path, recording):
+    catalog = Corpus(tmp_path / "long")
+    catalog.publish([replace(recording, end_us=END + 5_000_000)])
+    with Investigator(catalog, **SCOPE) as agent:
+        agent.at_times([START])
+        for late in (END, END + 1_000_000):
+            with pytest.raises(RequestError, match="No presentation interval"):
+                agent.at_times([late])
+        agent.at_times([START + 100_000])
+        assert agent.stats["opened"] == 1

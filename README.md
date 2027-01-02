@@ -14,6 +14,23 @@ FrameQuery plans exact video reads in Rust and runs them through TorchCodec. An 
 
 **Detector planning.** One 240-frame query selected 16 frames. The first query took 1.086 s including index construction, against 14.023 s for batched dense inference and 1.297 s for a hand-optimized early filter. All 27 requested detection rows matched exactly. Raw decoding was at parity. See [the benchmarking protocol](BENCHMARKS.md) before interpreting the ratios.
 
+## Look inside a video from a coding agent
+
+Run `framequery-mcp` with no catalog to let an agent open the videos in a folder and see frames as images. After [installing](#install) with `.[agent,text]`, register it with your MCP client. In Claude Code:
+
+```bash
+claude mcp add framequery -- framequery-mcp --root /path/to/project
+```
+
+| Tool | Use |
+|---|---|
+| `open` | Duration, frame count, frame rate, size, codec and whether there is audio. |
+| `overview` | What changes and when, moving and still stretches, and one contact sheet of distinct pictures with their times. Repeat it on a shorter range for detail. |
+| `find_text` | When and where words are on screen, such as an error message, with a box that fits `crop`. Recognition runs locally. It needs the `text` extra. |
+| `look` | Up to eight frames as images, by `times_s` or `frames`. Add `crop` to read small text. `max_side` defaults to 1280 pixels. Use 0 for native pixels. |
+
+[Single files](INVESTIGATIONS.md#single-files) covers the Python equivalent, supported formats and folder access. [Overviews](INVESTIGATIONS.md#overviews) explains what an overview can miss, and [Text search](INVESTIGATIONS.md#text-search) what a search can miss.
+
 ## Install
 
 From a checkout, use Rust 1.85 or newer and a Python 3.10+ virtual environment. The Rust core has no FFmpeg link dependency. The Python build uses maturin and PyO3. For the full test suite, install shared FFmpeg libraries and put `ffmpeg` and `ffprobe` on your path. The tested environment used CPython 3.12.16, FFmpeg 7.1.6 and the CPU wheels below.

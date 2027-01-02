@@ -13,6 +13,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from .errors import RequestError
+
 _FIELDS = ("frame", "timestamp", "label", "bbox", "confidence")
 _HEX = re.compile(r"[a-f0-9]{64}")
 _VERSION = "framequery.detections.v1"
@@ -94,7 +96,7 @@ def _number(value, field):
         or not isinstance(value, Real)
         or not math.isfinite(value)
     ):
-        raise ValueError(f"{field} must be a finite number")
+        raise RequestError(f"{field} must be a finite number")
     return float(value)
 
 
@@ -104,7 +106,7 @@ def _frame(value):
         or not isinstance(value, Integral)
         or not 0 <= value < 2**63
     ):
-        raise ValueError("frame must be a nonnegative signed 64-bit integer")
+        raise RequestError("Expected a nonnegative signed 64-bit integer")
     return int(value)
 
 

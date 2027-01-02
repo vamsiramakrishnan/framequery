@@ -14,8 +14,9 @@ torch = ["torch", "torchcodec", "numpy"]
 detect = ["torch", "torchcodec", "torchvision", "numpy"]
 sql = ["pyarrow>=15", "duckdb>=1.1"]
 gcs = ["google-auth[requests]>=2.24,<3"]
-agent = ["mcp>=1.24,<2", "torch", "torchcodec", "torchvision", "numpy", "duckdb>=1.1", "pyarrow>=15"]
-test = ["pytest>=8", "google-auth[requests]>=2.24,<3", "mcp>=1.24,<2", "numpy", "pyarrow>=15", "duckdb>=1.1", "torch", "torchcodec", "torchvision"]
+agent = ["mcp>=1.24,<2", "pillow>=10.1", "torch", "torchcodec", "torchvision", "numpy", "duckdb>=1.1", "pyarrow>=15"]
+text = ["rapidocr>=3.10,<4", "onnxruntime>=1.20", "torch", "torchcodec", "numpy"]
+test = ["pytest>=8", "rapidocr>=3.10,<4", "onnxruntime>=1.20", "pillow>=10.1", "google-auth[requests]>=2.24,<3", "mcp>=1.24,<2", "numpy", "pyarrow>=15", "duckdb>=1.1", "torch", "torchcodec", "torchvision"]
 
 [project.scripts]
 framequery-mcp = "framequery.agent:main"
