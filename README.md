@@ -16,7 +16,7 @@ FrameQuery plans exact video reads in Rust and runs them through TorchCodec. An 
 
 ## Look inside a video from a coding agent
 
-Run `framequery-mcp` with no catalog to let an agent open the videos in a folder and see frames as images. After [installing](#install) with `.[agent]`, register it with your MCP client. In Claude Code:
+Run `framequery-mcp` with no catalog to let an agent open the videos in a folder and see frames as images. After [installing](#install) with `.[agent,text]`, register it with your MCP client. In Claude Code:
 
 ```bash
 claude mcp add framequery -- framequery-mcp --root /path/to/project
@@ -26,9 +26,10 @@ claude mcp add framequery -- framequery-mcp --root /path/to/project
 |---|---|
 | `open` | Duration, frame count, frame rate, size, codec and whether there is audio. |
 | `overview` | What changes and when, moving and still stretches, and one contact sheet of distinct pictures with their times. Repeat it on a shorter range for detail. |
+| `find_text` | When and where words are on screen, such as an error message, with a box that fits `crop`. Recognition runs locally. It needs the `text` extra. |
 | `look` | Up to eight frames as images, by `times_s` or `frames`. Add `crop` to read small text. `max_side` defaults to 1280 pixels. Use 0 for native pixels. |
 
-[Single files](INVESTIGATIONS.md#single-files) covers the Python equivalent, supported formats and folder access. [Overviews](INVESTIGATIONS.md#overviews) explains what an overview can miss.
+[Single files](INVESTIGATIONS.md#single-files) covers the Python equivalent, supported formats and folder access. [Overviews](INVESTIGATIONS.md#overviews) explains what an overview can miss, and [Text search](INVESTIGATIONS.md#text-search) what a search can miss.
 
 ## Install
 

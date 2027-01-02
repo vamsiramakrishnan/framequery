@@ -72,22 +72,11 @@ class Reader:
 
     def __init__(self, path, times_us):
         self._path, self._times = path, times_us
+        self._decoder = self._size = None
 
     def read(self, ids, size, *, consecutive=False, batch=64):
         """Yield NHWC uint8 batches for increasing ids. size is (width, height)."""
-        from torchcodec.decoders import VideoDecoder
-        from torchcodec.transforms import Resize
-
-        try:
-            decoder = VideoDecoder(
-                self._path,
-                dimension_order="NHWC",
-                num_ffmpeg_threads=min(4, os.cpu_count() or 1),
-                seek_mode="exact",
-                transforms=[Resize((size[1], size[0]))],
-            )
-        except RuntimeError as exc:
-            raise RequestError(f"Cannot decode {self._path}") from exc
+        decoder = self._open(size)
         origin = decoder.metadata.begin_stream_seconds
         for at in range(0, len(ids), batch):
             part = ids[at : at + batch]
@@ -103,7 +92,30 @@ class Reader:
                     raise self._damaged(part)
             yield frames.data.numpy()
 
+    def _open(self, size):
+        """Keep one decoder, because opening a long file reads all of its index."""
+        if self._size == size:
+            return self._decoder
+        from torchcodec.decoders import VideoDecoder
+        from torchcodec.transforms import Resize
+
+        self._decoder = self._size = None
+        try:
+            self._decoder = VideoDecoder(
+                self._path,
+                dimension_order="NHWC",
+                num_ffmpeg_threads=min(4, os.cpu_count() or 1),
+                seek_mode="exact",
+                transforms=[Resize((size[1], size[0]))],
+            )
+        except RuntimeError as exc:
+            raise RequestError(f"Cannot decode {self._path}") from exc
+        self._size = size
+        return self._decoder
+
     def _damaged(self, part):
+        # A decoder can return wrong frames after an error.
+        self._decoder = self._size = None
         a, b = (self._times[i] / 1e6 for i in (part[0], part[-1]))
         return RequestError(
             f"Cannot decode {self._path} between {a} s and {b} s. The file may be "

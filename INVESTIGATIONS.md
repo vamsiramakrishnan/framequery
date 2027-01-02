@@ -66,7 +66,7 @@ with LocalVideos(["recordings"]) as videos:
     detail = videos.look("bug.webm", frames=[0], crop=[0, 0, 400, 200])
 ```
 
-`framequery-mcp` without a catalog serves the same `open`, `overview` and `look`. Repeat `--root` to allow more folders. The default is the working directory. Archive options such as `--site` and `--detect` need a catalog.
+`framequery-mcp` without a catalog serves the same `open`, `overview`, `find_text` and `look`. Repeat `--root` to allow more folders. The default is the working directory. Archive options such as `--site` and `--detect` need a catalog.
 
 - A time selects the frame on screen at that moment. Screen recorders often write nothing while the picture is still, so the last frame holds until the next one. The archive tool `views_at` uses stored durations and can refuse a time in such a stretch.
 - MP4, MOV, WebM, MKV, AVI and GIF are recognized by content. Playlists are refused because they can point FFmpeg at other files or addresses. MPEG-TS is refused because TorchCodec failed on our test clip. AVI files with reordered frames (B-frames) are refused because AVI stores no presentation times and the pictures came back shifted. Files with packets that lack timestamps are refused too. Re-encode either kind to MP4. Copying the stream with `-c copy` keeps the wrong times, and FrameQuery cannot detect every such copy. Links that lead outside the allowed folders are refused.
@@ -96,6 +96,28 @@ with LocalVideos(["recordings"]) as videos:
 - **A change is not an explanation.** Use `look` at the reported times to see what happened.
 
 On a shared 4-core CPU, overviews of two 10-second 1080p warehouse clips took about 2.5 s each. A synthetic 10-minute 1080p file read by key frames took 2.8 s, and a synthetic 720p file with a single key frame took 17.8 s. These are single runs.
+
+### Text search
+
+`videos.find_text("bug.webm", "cannot read properties")` finds when and where words are on screen. Install the `text` extra, which adds [RapidOCR](https://github.com/RapidAI/RapidOCR) and ONNX Runtime. The recognition models come with the package, and no picture leaves the machine.
+
+| Field | Meaning |
+|---|---|
+| `matches` | Up to 20 lines in time order, each with the line as read, `start_s`, `end_s`, `seen_s` and `box`. Pass `box` to `look` as `crop`, at `seen_s`, to check a match. `moved` marks a line that scrolled, and its box is the place at `seen_s`. `matches_omitted` counts the rest. |
+| `exact` | False for a line that is only similar. Similar lines are listed when nothing matches exactly, and otherwise counted in `similar`. |
+| `complete` | True when all the text found in the range was read, apart from the brief text described below. |
+| `unread` | Up to 10 times and boxes that were not read yet. Entries without a box were not looked at. `damaged` marks times that could not be decoded. |
+
+The query is part of one line. Separate columns, such as table cells, count as separate lines. Case, spacing and the style of quotes and dashes do not matter. Similar lines may have characters that look alike, such as `l` and `I`, and one wrong character in eight for queries of six characters or more.
+
+- **Reading takes time.** One call reads for about 25 seconds and keeps the result in memory while the file is unchanged. If `complete` is false, a missing match proves nothing: repeat the call to continue, or give `start_s` and `end_s`. Once everything is read, further searches take well under a second. Text shown longest is read first.
+- **Brief text can be missed.** The picture is compared every 0.25 seconds, so text shown for less can go unseen. Small areas, such as a line being typed, are read when they rest for two comparisons, or about every 2 seconds.
+- **Scrolling is read in steps.** Two readings up to 2 seconds apart that share three lines, moved by the same distance, are taken to cover what scrolled by between them.
+- **Times describe the matching words.** They are usually exact to the frame, and to 0.25 seconds for scrolling lines. In noisy video they can be a few tenths of a second off. When a call runs out of time, they are the times at which the line was certainly seen.
+- **Recognition makes mistakes.** Very small, faint, tilted or decorative text may be read wrongly or not at all, and `complete` does not rule that out. It was tested on English screens only.
+- **Video inside the picture costs time.** A webcam or a playing video can look like new text at every comparison. If the boxes in `unread` only show such an area, there is no need to continue.
+
+We tried it on parts of eight openly licensed screen recordings from the Internet Archive, from 505×375 to 1920×1080: terminals, editors, browsers, a page that zooms and scrolls, and two with a webcam. At 71 random moments, we read the whole picture separately with the same recognizer and searched for every confident line of at least eight characters. Of 1,113 lines, 1,032 were found exactly at that time and place, 63 as similar lines, and 18 within 2 seconds. None were missed. This checks what the search skips, not how well the recognizer reads. Reading 15 to 60 seconds of these recordings took one or two calls and 12 to 45 s on a shared 4-core CPU, in single runs with another test running.
 
 ### Deployment boundaries
 

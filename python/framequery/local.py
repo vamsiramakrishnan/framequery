@@ -116,6 +116,31 @@ class _Video:
     keys: list
     end_us: int
     agent: Investigator
+    text: object = None  # What text search has read so far.
+
+    def close(self):
+        """Release decoders. They open again when needed."""
+        self.agent.close()
+        if self.text is not None:
+            self.text.close()
+
+    def span(self, start_s, end_s):
+        """Check a time range in seconds and return it in microseconds."""
+        limit = self.end_us
+        start = 0 if start_s is None else start_s
+        end = limit / 1e6 if end_s is None else end_s
+        if not (
+            type(start) in (int, float)
+            and type(end) in (int, float)
+            and 0 <= start < limit / 1e6
+            and start < end
+        ):
+            raise RequestError(
+                "start_s must be at least 0, before end_s and below the "
+                f"duration, {limit / 1e6} s"
+            )
+        start = round(start * 1e6)
+        return start, max(start + 1, round(min(end, limit / 1e6) * 1e6))
 
 
 class LocalVideos:
@@ -222,7 +247,7 @@ class LocalVideos:
         full = self._resolve(path)
         video = self._videos.get(full)
         if video is not None and file_token(full) != video.token:
-            self._videos.pop(full).agent.close()
+            self._videos.pop(full).close()
             video = None
             if not refresh:
                 raise RequestError(
@@ -234,7 +259,7 @@ class LocalVideos:
         self._videos.move_to_end(full)
         # Keep timestamps for every file, and decoders only for recent ones.
         for old in list(self._videos.values())[: -self._max_open]:
-            old.agent.close()
+            old.close()
         return video
 
     def open(self, path):
@@ -316,21 +341,8 @@ class LocalVideos:
             raise RequestError(f"tiles must be from 1 to {overview.MAX_TILES}")
         with self._lock:
             video = self._get(path, refresh=False)
-            info, limit = video.info, video.end_us
-            start = 0 if start_s is None else start_s
-            end = limit / 1e6 if end_s is None else end_s
-            if not (
-                type(start) in (int, float)
-                and type(end) in (int, float)
-                and 0 <= start < limit / 1e6
-                and start < end
-            ):
-                raise RequestError(
-                    "start_s must be at least 0, before end_s and below the "
-                    f"duration, {limit / 1e6} s"
-                )
-            start = round(start * 1e6)
-            end = max(start + 1, round(min(end, limit / 1e6) * 1e6))
+            info = video.info
+            start, end = video.span(start_s, end_s)
             full = Path(info["path"])
             body = overview.summarize(
                 full,
@@ -345,10 +357,39 @@ class LocalVideos:
                 raise RequestError(f"{full} changed while it was read. Call again")
             return {**info, **body}
 
+    def find_text(self, path, text, *, start_s=None, end_s=None):
+        """Find when and where text is on screen, by reading the pictures.
+
+        Each call reads for a limited time and keeps the result while the file is
+        unchanged. If complete is false, unread lists what is left, and the same
+        call continues. Needs the text extra.
+        """
+        from . import text as reading
+
+        if type(text) is not str or not reading.normalize(text) or len(text) > 200:
+            raise RequestError("text must have 1 to 200 characters, not only spaces")
+        with self._lock:
+            video = self._get(path, refresh=False)
+            info = video.info
+            start, end = video.span(start_s, end_s)
+            full = Path(info["path"])
+            if video.text is None:
+                size = info["width"], info["height"]
+                video.text = reading.TextIndex(full, video.times_us, video.end_us, size)
+            body = video.text.search(text, start, end)
+            if file_token(full) != video.token:
+                raise RequestError(f"{full} changed while it was read. Call again")
+            return {
+                "path": info["path"],
+                "sha256": info["sha256"],
+                "range_s": [start / 1e6, end / 1e6],
+                **body,
+            }
+
     def close(self):
         with self._lock:
             while self._videos:
-                self._videos.popitem()[1].agent.close()
+                self._videos.popitem()[1].close()
 
     def __enter__(self):
         return self

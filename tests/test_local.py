@@ -224,7 +224,7 @@ def test_stdio_process_end_to_end(tmp_path):
         ):
             await client.initialize()
             tools = {t.name for t in (await client.list_tools()).tools}
-            assert tools == {"open", "overview", "look"}
+            assert tools == {"open", "overview", "find_text", "look"}
             info = await client.call_tool("open", {"path": "bug.webm"})
             assert not info.isError, info.content[0].text
             assert json.loads(info.content[0].text)["frames"] == 5
