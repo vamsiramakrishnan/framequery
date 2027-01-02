@@ -11,7 +11,7 @@ import re
 import threading
 import unicodedata
 from bisect import bisect_left, bisect_right
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from time import monotonic
@@ -232,7 +232,8 @@ class _Row:
     last: int
     part: tuple = None  # Where the matching words are, about.
     whole: tuple = None  # First and last sample of the whole line, if set apart.
-    alone: bool = False  # Other lines take its place, so compare the whole line.
+    # If another line has its place before, and after it. Then compare the whole line.
+    alone: tuple = (False, False)
 
 
 @dataclass
@@ -636,9 +637,11 @@ class TextIndex:
                 part = _part(row, a, b)
                 first, last = whole = row.first, row.last
                 jumps = _jumps(chunk.rows) if jumps is None else jumps
-                alone = _scrolled(chunk, row) or _replaced(row, jumps)
-                if not alone:
-                    first, last = chunk.shown(part, row.seen)
+                alone = _replaced(row, jumps)
+                if _scrolled(chunk, row):
+                    alone = True, True
+                a, b = chunk.shown(part, row.seen)
+                first, last = first if alone[0] else a, last if alone[1] else b
                 if last >= low - _REACH and first < high + _REACH:
                     times = {"first": first, "last": last, "whole": whole}
                     row = replace(row, part=part, alone=alone, **times)
@@ -680,25 +683,35 @@ class TextIndex:
 
     def _bridge(self, matches, deadline):
         """Join matches of a line that only looked sharper or softer in between."""
-        output = []
+
+        def line(item):
+            chunk, row, _ = item
+            rows = _cover(row.box)[0]
+            return id(chunk), row.key, rows.start, rows.stop
+
+        output, lines = [], defaultdict(list)
         for match in matches:
             chunk, row, _ = match[0]
-            for other in reversed(output):
-                earlier, last, _ = other[1]
+            # Only the latest ones can continue, as matches are in order of time.
+            near = lines[line(match[0])]
+            near[:] = [m for m in near if row.first - m[1][1].last <= _REACH + 1]
+            for n, other in reversed([*enumerate(near)]):
+                last = other[1][1]
                 if (
-                    earlier is chunk
-                    and last.key == row.key
-                    and _cover(last.box)[0] == _cover(row.box)[0]
+                    _beside(last.box, row.box)
                     and monotonic() < deadline
                     and self._held(chunk, last, row, other[4])
                 ):
+                    del near[n]
                     other[1] = match[1]
                     other[2] |= match[2]
                     other[3] += match[3]
                     other[4] |= match[4]
                     break
             else:
+                other = match
                 output.append(match)
+            lines[line(other[1])].append(other)
         return output
 
     def _held(self, chunk, last, row, also):
@@ -706,7 +719,7 @@ class TextIndex:
         steps = range(last.last + 1, row.first)
         if len(steps) > _REACH:
             return False
-        shows = self._watch(chunk, last, also)
+        shows = self._watch(chunk, last, last.alone[1], also)
         known = self._crop(chunk.ids[last.seen], last.part)
         masks = []
         for k in steps:
@@ -743,17 +756,17 @@ class TextIndex:
         """A line as first read, and as read by itself."""
         return {row.key, normalize(self._line(chunk.ids[row.seen], row.box))}
 
-    def _watch(self, chunk, row, also):
+    def _watch(self, chunk, row, alone, also):
         """Make a function that tells if a frame shows the matching words of a line.
 
-        Where lines take each other's place, the whole line must be the same. Elsewhere
-        the rest may change, and also receives what was read instead.
+        If alone, the whole line must be the same. Otherwise the rest may change, and
+        also receives what was read instead.
         """
         x0, y0, x1, y1 = row.part
         # The place of the words is an estimate.
         side = (y1 - y0) / 2
         box = max(row.box[0], x0 - side), y0, min(row.box[2], x1 + side), y1
-        box = row.box if row.alone else box
+        box = row.box if alone else box
         alike, unlike = [self._crop(chunk.ids[row.seen], box)], []
         keys = set()
 
@@ -770,7 +783,7 @@ class TextIndex:
             line = _known(chunk, row, i) or self._line(i, row.box)
             key = normalize(line)
             if key not in keys:
-                if row.alone or not (self._key in key and self._key in row.key):
+                if alone or not (self._key in key and self._key in row.key):
                     unlike.append(crop)
                     return False
                 also.setdefault(key, (line, int(self._times[i])))
@@ -938,7 +951,7 @@ class TextIndex:
         the words stay the same.
         """
         at = row.first if step < 0 else row.last
-        shows = self._watch(chunk, row, also)
+        shows = self._watch(chunk, row, row.alone[step > 0], also)
         for _ in range(_REACH):
             beyond = at + step
             if not 0 <= beyond < len(chunk.ids):
@@ -1049,25 +1062,37 @@ def _beside(a, b):
     return _level(a, b) and b[0] < a[2] and a[0] < b[2]
 
 
+def _continues(last, row):
+    """Whether two readings have the matching words at about the same place.
+
+    One line can be read with its neighbor, so their boxes are not enough.
+    """
+    (a, _, b, _), (c, _, d, _) = last.part, row.part
+    height = row.box[3] - row.box[1]
+    return _beside(last.box, row.box) and max(a, c) - min(b, d) < height
+
+
 def _jumps(rows):
     """When and where a line left its place for another one, and arrived there."""
-    lines, jumps = {}, []
+    lines, jumps = {}, [(-9, 0, 0, 0, 0)]
     for row in rows:
         if len(row.key) >= 6:
             lines.setdefault(row.key, []).append(row)
     for shown in lines.values():
         for a, b in pairwise(sorted(shown, key=lambda row: row.first)):
             if abs(b.first - a.last - 1) <= 2 and not _beside(a.box, b.box):
-                jumps += [(a.last + 1, a.box), (b.first, b.box)]
-    return jumps
+                jumps += [(a.last + 1, *a.box), (b.first, *b.box)]
+    return np.array(jumps)
 
 
 def _replaced(row, jumps):
-    """Whether a line moved to or from the place of a line as that appeared or left."""
-    return any(
-        min(abs(k - row.first), abs(k - row.last - 1)) <= 1 and _beside(row.box, box)
-        for k, box in jumps
-    )
+    """Whether a line came to or left the place of another as that appeared, and left."""
+    when, left, top, right, bottom = jumps.T
+    x0, y0, x1, _ = row.box
+    # As in _beside, but for all at once.
+    beside = (abs(y0 - top) < (bottom - top) / 2) & (left < x1) & (x0 < right)
+    when = when[beside]
+    return tuple(bool((abs(when - k) <= 1).any()) for k in (row.first, row.last + 1))
 
 
 def _scrolled(chunk, row):
@@ -1225,10 +1250,10 @@ def _meets(match, other):
         places += [
             r.box[:2]
             for c, r, _ in match.readings
-            if c is chunk and r.first <= row.seen <= r.last
+            if c is chunk and r.first <= row.seen <= r.last and _continues(r, row)
         ]
         if not match.path and not match.moved:
-            places = [r.box[:2] for _, r, _ in match.readings]
+            places = [r.box[:2] for _, r, _ in match.readings if _continues(r, row)]
         height = (y1 - y0) / 2
         if any(abs(x - x0) < 2 * height and abs(y - y0) < height for x, y in places):
             return True
@@ -1242,27 +1267,36 @@ def _merge(found):
     empty dict for other lines read at its place.
     """
     found = sorted(found, key=lambda f: f[0].stamps[f[1].first])
-    matches, recent = [], []
+    matches = []
+    # The latest matches, with their number, by their words and by their place.
+    lines, places = defaultdict(dict), defaultdict(dict)
+
+    def latest(group, begins):
+        """Those that ended longer ago cannot continue, even where lines scroll."""
+        for n in [n for n, m in group.items() if _ends(m) < begins - _SCROLL_US]:
+            del group[n]
+        return group
+
     for item in found:
         chunk, row, _ = item
-        begins = chunk.stamps[row.first]
-        # Those that ended longer ago cannot continue, even where the picture scrolls.
-        recent = [
-            match
-            for match in recent
-            if match[1][0].stamps[match[1][1].last + 1] >= begins - _SCROLL_US
-        ]
-        for match in recent:
+        begins, words = chunk.stamps[row.first], row.key.translate(_ALIKE)
+        height = row.box[3] - row.box[1]
+        near = dict(latest(lines[words], begins))
+        if not row.alone[0]:
+            # All that _beside can find.
+            bands = _band(row.box[1] - height / 2), _band(row.box[1] + height / 2)
+            for band in range(bands[0], bands[1] + 1):
+                near.update(latest(places[band], begins))
+        for n in sorted(near):
+            match = near[n]
             earlier, last, _ = match[1]
-            ends = earlier.stamps[last.last + 1]
             x, y = row.box[0] - last.box[0], row.box[1] - last.box[1]
-            height = row.box[3] - row.box[1]
-            same = row.key.translate(_ALIKE) == last.key.translate(_ALIKE)
-            held = same or not row.alone
-            if held and begins <= ends and _beside(last.box, row.box):
+            same = words == last.key.translate(_ALIKE)
+            held = same or not row.alone[0]
+            if held and begins <= _ends(match) and _continues(last, row):
                 # A line that slides by is still beside its last place.
                 old = match[0][1]
-                ahead = [row.box[n] - old.box[n] for n in (0, 2)]
+                ahead = [row.box[side] - old.box[side] for side in (0, 2)]
                 match[2] |= row.key == old.key and min(map(abs, ahead)) > height
                 break
             if (
@@ -1280,11 +1314,20 @@ def _merge(found):
                 match[2] = True
                 break
         else:
-            match = [item, item, False, [item], {}]
+            n, match = len(matches), [item, item, False, [], {}]
             matches.append(match)
-            recent.append(match)
-            continue
         match[3].append(item)
-        if chunk.stamps[row.last + 1] >= earlier.stamps[last.last + 1]:
+        if len(match[3]) == 1 or chunk.stamps[row.last + 1] >= _ends(match):
             match[1] = item
+            lines[words][n] = places[_band(row.box[1])][n] = match
     return matches
+
+
+def _ends(match):
+    chunk, row, _ = match[1]
+    return chunk.stamps[row.last + 1]
+
+
+def _band(y):
+    """A group of heights in the picture."""
+    return int(y // 32)

@@ -573,6 +573,37 @@ def test_overlapping_readings_of_a_still_line_are_one_match():
     assert len(match.readings) == 3 and not match.moved
 
 
+def test_equal_lines_that_moved_are_not_one_still_line():
+    chunk, box = blank(80), (25, 2, 191, 19)
+    early = text._summary(reading(chunk, "File Edit", box, 3, 12))
+    late = text._summary(reading(chunk, "File Edit", box, 30, 40))
+    early.last, early.moved = chunk.stamps[35], True
+    early.path = {stamp: (25, 90) for stamp in chunk.stamps[13:35]}
+    assert len(text._unite([early, late])) == 2
+
+
+def test_lines_take_a_place_only_when_one_moves_there():
+    chunk, upper, lower = blank(80), (20, 40, 180, 58), (20, 80, 180, 98)
+
+    def row(line, box, first, last):
+        return reading(chunk, line, box, first, last)[0][1]
+
+    old, new = row("alpha left", upper, 0, 9), row("bravo left", upper, 10, 19)
+    rows = [old, row("bravo left", lower, 4, 9), new, row("delta left", upper, 20, 29)]
+    jumps = text._jumps(rows)
+    taken = [text._replaced(r, jumps) for r in rows]
+    assert taken == [(False, True), (False, True), (True, False), (False, False)]
+
+
+def test_readings_of_a_scrolling_line_join_up_to_two_seconds_apart():
+    for gap, count in ((7, 1), (12, 2)):
+        chunk = blank(80)
+        chunk.shifts = [(0, 30, 0, -44, (0, 0, 640, 360))]
+        found = reading(chunk, "built target", (8, 90, 120, 106), 3, 4)[3]
+        later = reading(chunk, "built target", (8, 46, 120, 62), 4 + gap, 20)[3]
+        assert len(text._merge(found + later)) == count, gap
+
+
 def test_readings_of_different_widths_are_not_movement(tmp_path, videos, monkeypatch):
     """A clock can be read with the name beside it, and the name alone."""
     shop(tmp_path / "a.mp4")
@@ -610,7 +641,7 @@ def test_many_scrolling_matches_are_joined_quickly():
         for line in range(14):
             box = (8, 8 + 22 * line, 300, 24 + 22 * line)
             words = f"[{first // 2 + line}] built target"
-            found += reading(chunk, words, box, first, first + 3, alone=True)[3]
+            found += reading(chunk, words, box, first, first + 3, alone=(True, True))[3]
     began = time.process_time()
     matches = text._merge(found)
     assert time.process_time() - began < 4
@@ -649,6 +680,54 @@ def test_one_of_two_equal_lines_can_leave(tmp_path, videos):
     matches = finish(videos, "a.mp4", words)["matches"]
     times = {m["box"][1] > 200: (m["start_s"], m["end_s"]) for m in matches}
     assert times == {False: (0, 1.5), True: (0, 3)} and len(matches) == 2
+
+
+@pytest.mark.parametrize("x", [140, 160, 340])
+@pytest.mark.parametrize("instead", [(), ((40, 80, "Waiting now"),)])
+def test_equal_words_side_by_side_have_their_own_times(tmp_path, videos, x, instead):
+    left, right = (40, 80, "Failed"), (x, 80, "Failed")
+    film(tmp_path / "a.mp4", (page(left, right), 20), (page(*instead, right), 30))
+    matches = finish(videos, "a.mp4", "failed")["matches"]
+    times = {m["box"][0] > 100: (m["start_s"], m["end_s"]) for m in matches}
+    assert times == {False: (0, 2), True: (0, 5)} and len(matches) == 2
+
+
+def test_a_counter_that_is_pushed_down_is_not_split_at_each_number(tmp_path, videos):
+    def screen(n):
+        lines = [f"Installed package {k * 371 % 997}" for k in range((n + 1) // 4)]
+        lines.append(f"Downloading torch {n // 2 * 6 + 10}%")
+        return page(*[(20, 40 + 24 * k, s) for k, s in enumerate(lines)], points=14)
+
+    film(tmp_path / "a.mp4", *[(screen(n), 5) for n in range(40)])
+    matches = finish(videos, "a.mp4", "downloading torch")["matches"]
+    assert matches[0]["start_s"] == 0 and matches[-1]["end_s"] == 20
+    assert len(matches) <= 2
+
+
+def test_repeated_lines_are_searched_quickly(tmp_path, videos, monkeypatch):
+    """Two minutes in which each of 30 lines changes every half second."""
+    lines = "GET /health 200 OK worker", "POST /metrics 204 No Content worker"
+    places = [8 + 11 * k for k in range(30)]
+
+    def shown(n):
+        return [(8, y, lines[(n + k) % 2]) for k, y in enumerate(places)]
+
+    screens = [page(*shown(n), points=9) for n in range(2)]
+    film(tmp_path / "a.mp4", *[(screens[n % 2], 1) for n in range(240)], rate=2)
+    monkeypatch.setattr(text, "BUDGET_S", 0)
+    videos.find_text("a.mp4", "worker")
+    chunk = next(iter(videos._videos.values())).text._chunk(0)
+    chunk.unread[:] = False
+    chunk.rows = [
+        reading(chunk, line, (x, y, 180, y + 10), n, n)[0][1]
+        for n in range(len(chunk.ids))
+        for x, y, line in shown(n)
+    ]
+    began = time.monotonic()
+    body = videos.find_text("a.mp4", "worker")
+    spent = time.monotonic() - began
+    assert body["complete"] and body["matches_omitted"] > 1000
+    assert spent < text.REFINE_S + 4, spent
 
 
 def test_pale_text_inside_a_dark_border_ends_when_it_changes(tmp_path, videos):
