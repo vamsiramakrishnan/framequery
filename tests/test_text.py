@@ -307,6 +307,161 @@ def test_a_changed_digit_ends_a_match(tmp_path, videos, shown, other):
     assert [(m["start_s"], m["end_s"]) for m in matches] == [(0, 2), (4, 6)]
 
 
+@pytest.mark.parametrize(
+    ("words", "points", "label", "ink"),
+    [
+        (["Port 8081 open", "Port 8087 open"], 11, "black", "black"),
+        (["Error in line 118", "Error in line 119"], 11, "black", "black"),
+        (["Status code 200", "Status code 500"], 15, "black", "#a0a0a0"),
+        (["Build number 1183", "Build number 1188"], 15, "black", "#a0a0a0"),
+    ],
+)
+def test_small_and_pale_changes_end_a_match(
+    tmp_path, videos, words, points, label, ink
+):
+    """The label is darker than the value that changes."""
+
+    def shown(line):
+        picture = page(*HOME, size=(1280, 720))
+        draw, font = ImageDraw.Draw(picture), ImageFont.load_default(points)
+        start, value = line[: line.index(" ") + 1], line[line.index(" ") + 1 :]
+        draw.text((40, 150), start, label, font)
+        draw.text((40 + draw.textlength(start, font), 150), value, ink, font)
+        return picture
+
+    a, b = map(shown, words)
+    film(tmp_path / "a.mp4", (a, 20), (b, 20), (a, 20))
+    for word, times in zip(words, ([(0, 2), (4, 6)], [(2, 4)]), strict=True):
+        matches = videos.find_text("a.mp4", word)["matches"]
+        assert [(m["start_s"], m["end_s"]) for m in matches] == times
+        assert all(m["exact"] for m in matches)
+
+
+def field(value, ink, *lines):
+    """A pale value inside a dark border."""
+    picture = page(*lines, points=14)
+    draw = ImageDraw.Draw(picture)
+    draw.rectangle((6, 8, 250, 32), outline="black", width=2)
+    draw.text((14, 12), f"Filter {value}", ink, ImageFont.load_default(13))
+    return picture
+
+
+FRUIT = [
+    "apple",
+    "walnut",
+    "cashew",
+    "lemon",
+    "carrot",
+    "grape",
+    "garlic",
+    "mango",
+    "celery",
+    "banana",
+]
+
+
+def test_a_border_does_not_hide_changes(tmp_path, videos):
+    film(tmp_path / "a.mp4", *((field(word, "#8c959f"), 15) for word in FRUIT[:4]))
+    for n, word in enumerate(FRUIT[:4]):
+        match = only(videos.find_text("a.mp4", f"filter {word}"))
+        assert (match["start_s"], match["end_s"]) == (1.5 * n, 1.5 * n + 1.5)
+
+
+@pytest.mark.parametrize("ink", ["#57606a", "#8c959f", "black"])
+def test_a_bordered_field_above_scrolling_output_is_read(tmp_path, videos, ink):
+    def shown(n):
+        lines = (
+            f"[{n + i:03}] compiled module {(n + i) * 7919 % 1000}" for i in range(14)
+        )
+        rows = [(8, 44 + 22 * i, line) for i, line in enumerate(lines)]
+        return field(FRUIT[n], ink, *rows)
+
+    film(tmp_path / "a.mp4", *((shown(n), 7) for n in range(10)))
+    finish(videos, "a.mp4", "nothing")
+    for n, word in enumerate(FRUIT):
+        match = only(videos.find_text("a.mp4", f"filter {word}"))
+        assert match["exact"]
+        assert match["start_s"] == pytest.approx(0.7 * n, abs=0.11)
+        assert match["end_s"] == pytest.approx(0.7 * (n + 1), abs=0.11)
+
+
+@pytest.mark.parametrize(("words", "gap", "speed"), [("{}", 70, 9), ("{} menu", 70, 3)])
+def test_far_apart_scrolling_lines_are_followed(tmp_path, videos, words, gap, speed):
+    """No three lines are on screen together for long, and none of them rests."""
+
+    def shown(t):
+        places = ((n, 360 + n * gap - t * speed) for n in range(len(FRUIT)))
+        rows = ((60, y, words.format(FRUIT[n])) for n, y in places if -30 < y < 360)
+        return page(*rows)
+
+    film(tmp_path / "a.mp4", *((shown(t), 1) for t in range(1060 // speed)), rate=25)
+    finish(videos, "a.mp4", "nothing")
+    for n, word in enumerate(FRUIT):
+        match = only(videos.find_text("a.mp4", words.format(word)))
+        # It can be read while all of it is inside the picture.
+        start, end = (n * gap + 22) / speed / 25, (n * gap + 364) / speed / 25
+        assert match["start_s"] == pytest.approx(start, abs=0.3)
+        assert match["end_s"] == pytest.approx(end, abs=0.3)
+
+
+def test_matches_end_when_their_log_line_leaves(tmp_path, videos):
+    words = ["alpha", "bravo", "delta", "gamma", "kilo", "lima", "omega", "sierra"]
+
+    def log(top):
+        lines = (f"[{n:03}] built {words[n % 8]}" for n in range(top, top + 15))
+        return page(*((8, 8 + 22 * i, line) for i, line in enumerate(lines)))
+
+    film(tmp_path / "a.mp4", *((log(n), 5) for n in range(24)))
+    finish(videos, "a.mp4", "nothing")
+    matches = videos.find_text("a.mp4", "built", start_s=5, end_s=8)["matches"]
+    assert len(matches) == 20
+    for match in matches:
+        line = int(match["text"][1:4])
+        first = max(5, (line - 14) * 0.5)
+        assert match["start_s"] == pytest.approx(first, abs=0.26)
+        assert match["end_s"] == pytest.approx(min(8, (line + 1) * 0.5), abs=0.26)
+        assert "also" not in match
+    everything = videos.find_text("a.mp4", "built")
+    assert len(everything["matches"]) == 20
+    assert everything["matches_omitted"] == 38 - 20  # Lines, not readings.
+
+
+def test_alternating_states_are_apart(tmp_path, videos):
+    states = [page((20, 100, f"State: {word}")) for word in ("online", "offline")]
+    film(tmp_path / "a.mp4", *((states[n % 2], 6) for n in range(8)))
+    matches = videos.find_text("a.mp4", "state: online")["matches"]
+    times = [(m["start_s"], m["end_s"]) for m in matches]
+    assert times == [(0, 0.6), (1.2, 1.8), (2.4, 3.0), (3.6, 4.2)]
+
+
+def test_slow_seeking_does_not_stretch_a_call(tmp_path, videos, monkeypatch):
+    """In a file with one key frame, each step back takes many seconds."""
+
+    def log(n):
+        lines = (f"[{n + i:03}] built part {(n + i) * 37}" for i in range(14))
+        return page(*((8, 8 + 22 * i, line) for i, line in enumerate(lines)))
+
+    film(tmp_path / "a.mp4", *((log(n), 3) for n in range(60)))
+    real, now, at = overview.Reader.read, [0.0], [0]
+
+    def read(self, ids, *args, **options):
+        if ids[0] < at[0]:
+            now[0] += 14
+        at[0] = ids[-1]
+        now[0] += 0.01
+        return real(self, ids, *args, **options)
+
+    monkeypatch.setattr(overview.Reader, "read", read)
+    monkeypatch.setattr(text, "monotonic", lambda: now[0])
+    for _ in range(60):
+        began = now[0]
+        body = videos.find_text("a.mp4", "part 1480")
+        assert now[0] - began < 60
+        if body["complete"]:
+            break
+    assert body["complete"] and only(body)["exact"]
+
+
 def test_other_lines_at_the_same_place_are_listed(tmp_path, videos):
     names = ["Error: cannot open alpha.txt", "Error: no space left on disk"]
     film(tmp_path / "a.mp4", *((page((20, 100, name)), 20) for name in names))
@@ -334,6 +489,7 @@ def test_a_spinner_beside_text_does_not_cut_its_times(tmp_path, videos):
     film(tmp_path / "a.mp4", (page(*HOME), 13), *((busy(n), 1) for n in range(22)))
     match = only(videos.find_text("a.mp4", "uploading report"))
     assert (match["start_s"], match["end_s"]) == (1.3, 3.5)
+    assert "moved" not in match
 
 
 def test_text_that_fades_in_slowly_is_read(tmp_path, videos):
